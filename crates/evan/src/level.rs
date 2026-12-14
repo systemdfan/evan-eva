@@ -139,14 +139,14 @@ impl Level {
         self.0 < 4
     }
 
-    /// Whether `'I'` clamps the page size instead of rejecting it.
+    /// Whether a newly created object gets the legacy flag in `H+0x24`.
     ///
-    /// Below level 4 a size above `0x10` is rejected; from level 4 it is clamped
-    /// to `0x640`, which becomes `0x6400` in sixteenths of a pixel
-    /// (`functions/0x10006110.c:472-503`).
+    /// The allocator writes `level < 3` into every object it makes, so on an old file
+    /// the byte is not something a record decided - `'z`' can still set it later, but
+    /// nothing can clear it again (`functions/0x10003b50.c:40`).
     #[must_use]
-    pub fn clamps_page_size(self) -> bool {
-        self.0 >= 4
+    pub fn marks_objects_legacy(self) -> bool {
+        self.0 < 3
     }
 
     /// Whether `'T'`'s text box fields mean what the modern spelling means.
@@ -157,6 +157,22 @@ impl Level {
     #[must_use]
     pub fn text_box_is_modern(self) -> bool {
         self.0 > 3
+    }
+
+    /// Whether an `'A'` cast's four corners are computed from its three angles.
+    ///
+    /// Only below `0x92`: the whole `fcos`/`fsin` block is inside one
+    /// `level < 0x92` test (`functions/0x10004670.c:80-110`). From `0x92` the
+    /// plug-in leaves the corners alone and a caller that wants them has to
+    /// supply them, which is what [`crate::scene::Object::cast_corners`] and
+    /// [`crate::scene::Needs::CastCorners`] are for - and the arithmetic is in
+    /// `long double`, so this crate does not reproduce it either way.
+    ///
+    /// Every corpus file is at `0x100` or above, so on the files that exist today
+    /// this is `false` and no cast has computed corners.
+    #[must_use]
+    pub fn computes_cast_corners(self) -> bool {
+        self.0 < 0x92
     }
 }
 

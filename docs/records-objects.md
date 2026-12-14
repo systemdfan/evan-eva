@@ -311,10 +311,12 @@ cannot be copied (`functions/0x10003e60.c:38-49`). The 0x55-byte struct is
 copied whole and then the three pointer slots are zeroed
 (`functions/0x1000cfe0.c:19-28`), after which all three strings (`S+0x51`,
 `S+0x4d`, `S+0x0e`) are freshly duplicated (`functions/0x10003e60.c:50-67`). In
-the header, only `H+0x08` and `H+0x0c` are taken from the source — the bounding
-rect at `H+0…H+7` is *not* copied and stays zero
-(`functions/0x10003e60.c:55-59`, which is `param_3 + 2` / `param_3 + 3` of an
-`undefined4 *`).
+the header only the **bounding rect** `H+0…H+7` is taken from the source —
+`functions/0x10003e60.c:55-59` is `*param_3` and `param_3[1]` of an
+`undefined4 *`, which are the rect's two words — while the chain links at
+`H+0x08`/`H+0x0c` keep whatever the splice wrote. The vector copy does the same
+thing (`functions/0x10004020.c:62,68-69`), so a copy of a box is a box at the
+same place, which is what makes `'R`' the record that moves one.
 
 ## Record 'C' (0x43) and 'E' (0x45) — per-point flag bitmap
 

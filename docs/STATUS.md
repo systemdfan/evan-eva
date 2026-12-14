@@ -12,7 +12,7 @@ what it rests on, and what is still guesswork.
 | `python tools/decode_stats.py` | 8539 records decoded, 0 exceptions, 3432 objects / 4331 attributes / 340 state / 280 resources / 156 ignored |
 | `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
 | `python tools/terminator_stats.py` | the terminator pair is `ff ff` in all 14 files, and nothing trails it |
-| `cargo test --workspace` | 68 tests: the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, and 2 000 mutants of every small file per run without a panic |
+| `cargo test --workspace` | 102 tests: the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, and 2 000 mutants of every small file per run without a panic |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml` |
 | `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
 
@@ -94,16 +94,34 @@ disagreement is written down. A few are listed below.
   PNGs, EVA files and the plug-in's own 31-byte-header / 4-bytes-per-pixel bitmaps
   all occur. This build identifies them by magic number and does not decode
   pixels.
+- **A page is a call.** `'P'` returns 1, and the driver reads any positive result
+  as the end of its own call: it stores the duration and the page number on a node
+  of the show's chain and hands back to the host, which calls again for the next
+  page (`functions/0x10006110.c:741-756`, `functions/0x10004d50.c:63`, `:141-161`).
+  The next call's container is that node
+  (`functions/0x1000eaf0.c:17-28`), so a page begins with a fresh container while
+  the six type lists and the level carry straight through, since only opening the
+  file clears them (`functions/0x10004a90.c:54-63`). The core reads a whole file in
+  one pass, so it plays the host's part: `Builder::open_page` starts the next page
+  when a `'P'` closed the last one.
+
 - **Motion.** Per frame, an object takes the keyframe pair it links to
   (`object+0x08` forward, `object+0x0c` backward), interpolates the frame's objects
   point by point, and remaps the fraction through the `'Q'` graph whose
-  `struct+0x05` equals the object's `'y'` number (`docs/draw-path.md`). Times inside
+  `struct+0x05` equals the object's `'y'` number (`docs/draw-path.md`). Those two
+  links are the *type list's* `chain_next` and `chain_prev` — the same fields
+  `docs/records-objects.md` documents for the builders — so a keyframe is nothing
+  more than the neighbouring object of the same kind on the same list, and a keyframe
+  pair is the object's own two neighbours. Times inside
   the plug-in are frame counts; centiseconds appear only in the `'P'` record's
   duration, which is also the wrap period. The one-byte tags land on the object
-  header, not its data: `'y'` at `object+0x25`, `'z'` sets `object+0x24`, `'q'`
-  selects a graph and goes to `struct+0x31`, and `'i'` is copied into that graph's
-  `struct+0x04` by the graph's own builder. Style inheritance follows the objects
-  already on the page, so a page's first object inherits nothing.
+  header, not its data: `'y'` and `'i'` at `H+0x25`, `'z'` sets `H+0x24`, and `'q'`
+  writes `H+0x22` clamped to 7 (`functions/0x10006110.c:965-980`). Style
+  inheritance follows the *type lists*, which no page record ever resets, so the
+  first object of a page inherits from the newest object of its kind anywhere
+  earlier in the file; and the two header bytes fall back to whatever object was
+  current when this one was created, which is a different search again
+  (`functions/0x10008730.c:29-47`).
 
 ## Still open
 
@@ -123,15 +141,22 @@ disagreement is written down. A few are listed below.
 3. **`'A'`'s affine mapping.** The field layout and the three angles are
    confirmed; the order in which they are applied comes from `difc` alone and has
    never been checked against a rendered frame.
-4. **`'B'`.** Two b16s. The first goes to `doc+0x12e0`, the second's high byte to
-   `doc+0x12e2` shifted up by 8, and when the page is the record's target, bit 0 of
-   the second picks between two default sets that land at `+0x114`, `+0x118` and
-   `+0x11c` (`functions/0x10006110.c:294-318`). `difc` instead describes *two*
-   forms of this record - a style and a hatch index at `attr 5`, two unnamed words
-   otherwise - but the dispatcher branches on the attribute nowhere in this case, so
-   nothing in the plug-in can tell them apart. This build decodes the pair it
-   actually reads and claims nothing else. What the two destination words mean is
-   still unnamed by any source.
+4. **`'B'`.** Two b16s whose destination fields are unnamed: the first goes to
+   `doc+0x12e0`; the second loses its low byte to a shift right and back left before it
+   reaches `doc+0x12e2`. At driver mode 0 the record also writes three fields on the
+   struct the reader was handed - `+0x114`, `+0x118`, `+0x11c` - and reading those
+   against the file-open path settles what the record can do: `FUN_10004a90` has
+   already written `0xffffff`, `1`, `0` there before it reads a byte of the file
+   (`functions/0x10004a90.c:31-33`, `:72-75`), so both of `'B`'s "default sets" restate
+   the colour and the zero and only the middle byte can change - bit 0 of the second
+   word clears the default of 1, and an even word leaves it
+   (`functions/0x10006110.c:305-316`). What the byte gates is still open:
+   `FUN_10003720` writes it from a host call and hands back the value it replaced
+   (`functions/0x10003720.c:21-26`). `difc` instead describes *two* forms of this record
+   - a style and a hatch index at `attr 5`, two unnamed words otherwise - but the
+   dispatcher branches on the attribute nowhere in this case, so nothing in the plug-in
+   can tell them apart. This build decodes the pair it actually reads and claims nothing
+   else.
 5. **`'K'` on a text object.** The bounds are settled - it always reads two points,
    a third from `attr` 12 up and a fourth above 15, and derives the missing ones as
    `(gp0 + gp1 + 1) / 2` (`functions/0x10006110.c:577`, `:592`) - but between `attr`

@@ -56,16 +56,22 @@
 extern crate alloc;
 
 pub mod body;
+pub mod builder;
 pub mod error;
 pub mod framing;
 pub mod level;
+pub mod scene;
 pub mod write;
 
 pub use body::Body;
+pub use builder::Builder;
 pub use error::Error;
 pub use framing::{
     fixed_payload_length, iter_records, parse, parse_header, payload_length, Header, Record,
     Status, Stream, EMBEDDED_MAGIC, LOWERCASE, MAGIC, TAG_BINARY, TAG_END, TAG_RESYNC, TAG_VERSION,
 };
 pub use level::Level;
+pub use scene::{
+    Defaults, Kind, List, Needs, Object, Page, PageSize, Policy, Resource, Scene, COORD_LIMIT,
+};
 pub use write::{encode_stream, Writer, TERMINATOR};

@@ -501,14 +501,15 @@ pub enum Body<'a> {
         /// Payload past the four bytes.
         rest: &'a [u8],
     },
-    /// `'B'` (`dispatcher:294-318`): two page defaults, which `difc` calls a brush.
+    /// `'B'` (`dispatcher:294-318`): two words that `difc` calls a brush.
     ///
-    /// What the plug-in does with them: the first goes to `doc+0x12e0`; the second's
-    /// high byte goes to `doc+0x12e2` shifted up by 8; and when the record's target is
-    /// the page, bit 0 of the second chooses between two default sets that land in the
-    /// page's fields at `+0x114`, `+0x118` and `+0x11c` - one of which has 1 where the
-    /// other has 0, which is the closest thing to a brush style in this record
-    /// (`dispatcher:295-317`).
+    /// Two b16s, read in order. The first goes to `doc+0x12e0`; the second has its low
+    /// byte dropped by a shift right and back left, and what is left goes to
+    /// `doc+0x12e2` (`:297-303`, `:317`). Then, and only at driver mode 0, bit 0 of the
+    /// second word picks between two sets of defaults written to the show's fields at
+    /// `+0x114`, `+0x118` and `+0x11c` - and the two sets are the same colour and the
+    /// same zero with one byte differing, so all the record really decides is that byte
+    /// (`:305-316`).
     ///
     /// `difc` describes a brush style and a hatch index at these offsets. The
     /// dispatcher has no branch on the attribute here that could tell two forms
@@ -1103,6 +1104,10 @@ fn decode_object<'a>(record: &Record<'a>) -> Body<'a> {
             let Some(link) = body.u16_at(0) else {
                 return Body::Raw(body);
             };
+            // The list position is the b16 at `payload[0..2]` and the points are packed
+            // four bytes each right after it - `'Q`' reads them with `FUN_10004480`,
+            // which advances its source by 4 while it writes its destination by 5
+            // (`functions/0x10004480.c:23-29`).
             let points = Points::new(&body[2..]);
             let payload = &body[2 + points.bytes().len()..];
             if record.tag == b'Q' {

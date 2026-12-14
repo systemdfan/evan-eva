@@ -17,6 +17,7 @@ Evidence shorthand (paths relative to
 |---|---|---|
 | `disp:NNN` | `0x10006110.c` | the record dispatcher — framing + one case per tag |
 | `driver:NNN` | `0x10004d50.c` | record loop, page objects, version fix-ups |
+| `open:NNN` | `0x10004a90.c` | opens the file: prologue, list clear-up, compiled defaults |
 | `cmds:NNN` | `0x10008170.c` | the `'D'` command builder |
 | `frame:NNN` | `0x1000d300.c` | per-frame lookup of `'D'` command objects |
 
@@ -42,6 +43,11 @@ The "current object" is `doc+0xeb7`; `FUN_10008730(doc, obj, flag)` sets it, and
 tags `'0'`–`'9'` clear it (`disp:177-181`). Attribute records whose object kind
 does not match are silently dropped, which is why the corpus contains attribute
 records that cannot be doing anything.
+
+All ten of those slots — the six list heads, the four in between — are zeroed once,
+when the file is opened (`0x10004a90.c:54-63`). No page record touches the type
+lists, and `'P'` clears only `0xeb7` and `0xeb3` (`disp:742,745`), which is why
+style inheritance crosses a page boundary while the current object does not.
 
 ## Object records
 
@@ -134,8 +140,8 @@ skips them correctly. Command codes below `0x24`:
 |---|---|---|---|
 | `0x01 0x02 0x03 0x05 0x07 0x0b 0x0c 0x0d 0x14 0x15 0x18 0x19 0x1b 0x1e 0x1f 0x21 0x23` | kind 9, 0x23 bytes, `+2 = cmd`, `+0..+7 = x1 y1 x2 y2` | level > `0x8f`: `0x01 0x02 0x1f 0x23` take a u16 at `p[11]` into `+0x21`; `0x0d` and `0x1b` take text (below) | `cmds:66-106` |
 | `0x04 0x06` | kind 9 referencing an existing object | u16 id at `p[11]`, looked up in the registry at `doc+0x1a4`; `0x04` also reads a u16 at `p[13]` | `cmds:200-231` |
-| `0x0a` | kind 0xc, 10 bytes = the four coordinates | — | `cmds:232-243` |
-| `0x0f 0x10 0x11` | none — writes the **page** struct | `0x0f` → `page+0x1b = 1`, `0x11` → `= 2`; `0x10` → `page+0x1b = 1` and `page+0x22 = u16 at p[10]` if two bytes follow, else `0x10` | `cmds:244-267` |
+| `0x0a` | kind 0xc, 10 bytes: shorts at `+0`, `+2` and, at **odd** offsets, `+5` and `+7` — the plug-in writes those two with `(short*)(block + 5)`, so the coordinates are not 4-byte aligned | — | `cmds:232-243` |
+| `0x0f 0x10 0x11` | none — writes the **container**, so one value per page | `0x0f` → `container+0x1b = 1`, `0x11` → `= 2`; `0x10` → `container+0x1b = 1` (it falls through into `0x0f`'s line) and `container+0x22 = b16 at p[11]` if two bytes follow the code, else `0x10`. All three are skipped in mode 1. Below level 4 the value `2` is also what makes the driver carry this page's label off into its page node (`driver:64-79`) | `cmds:244-267` |
 | `0x16 0x17` | kind 6, 0x16 bytes = an instance of the object with the u16 id at `p[11]`, rectangle from `p[2..9]` | | `cmds:268-297` |
 | `0x22` | none — sets the object's **kind** to `p[11]` when `< 0x12` | | `cmds:298-302` |
 
@@ -188,7 +194,10 @@ hundreds of times to repeat a shape (see
 `doc+0xeaf` is a *pointer to the list head*, which is how later records inherit
 the group: `disp:390-407` pushes the new kind-5 object onto whichever list `attr`
 selected. An unrecognised `attr` disables the mechanism entirely, so a newer
-writer's group types are inert here.
+writer's group types are inert here. The b16 at `p[0]` is only the position in
+that list: the case never turns it into a link, so a placeholder is not wired to
+whatever object number it carries. The only two writers of `H+0x2a` in the whole
+reader are `'!'` (`disp:173`) and the `'L'` continuation (`disp:663`).
 
 ### `'L'` — point list (`disp:631-665`) **confirmed**
 
@@ -203,13 +212,38 @@ count. But if the object created just before it (`doc+0xeb3`) is kind `0x0e` —
 frames; see
 [records-objects.md](../records-objects.md#record-l-0x4c--vector-object-polyline--b%C3%A9zier-gon).
 
-### `'Q'` `'T'` `'U'` `'u'` `'R'` `'r'`
+### `'Q'` — a curve's box, and what it does to its own points
 
-`'Q'` (`disp:758-772`) and `'T'` (`disp:832-846`) are builder records for the
-`doc+0xea3` and `doc+0xe93` lists (`0x10007d30`, `0x10004290`); `'U'`/`'u'`
-(`disp:847-862`, `disp:1036-1049`) copy a text object the way `'F'`/`'s'` copy a
-vector object. `'R'` is the one tag whose two index sources swap with the format
-level (`disp:773-790`):
+`'Q'`'s builder is unusual in that it rewrites the record's points on the way in
+(`0x10007d30`). The count is `(attr - 2) / 4` and fewer than two makes the
+builder return `-1`, which is the dispatcher's destroy-and-stop label
+(`disp:766`). Of those `count` points:
+
+| stored | comes from | evidence |
+|---|---|---|
+| `S+0x00` | `count` as a u16 | `:266` |
+| entry 0 | `x` of record point 0, `y` of record point 1 | `:51`, `:55-56` |
+| entry `count-1` | `x` of record point 1, `y` of record point 0 — then replaced by `(x_max, y_min)` when the guarantee moved either axis | `:51`, `:57-61`, `:106-107` |
+| entries 1 … `count-2` | record points 2 … `count-1`, one place lower, rescaled when the box moved | `:52-54`, `:119-262` |
+| flag byte of entries 1 … `count-2` | 1, whether or not anything was rescaled — so it marks an interior point, not a scaled one | `:269-277` |
+
+The box is guaranteed `0x400` on each axis, and the guarantee is taken out of the
+far corner: `x_max = max(p1.x, p0.x + 0x400)` and
+`y_min = min(p1.y - 0x400, p0.y)`, each clamped to the `±32000` sentinels
+(`:58-104`). The rescale measures each interior point from the corner it hangs on
+— `x` from `p0.x`, `y` from `p1.y` — multiplies by the new span and divides by the
+old, **both without their sign**, so a curve reads the same whichever way its axis
+runs; a flat axis has its divisor forced to 1, the quotient is truncated to 16 bits
+*before* the corner is added back, and the sentinels are decided on the untruncated
+sum (`:139-189`, `:209-259`). The kind byte is set to 7 whatever the record said
+(`:268`), and the object goes to `doc+0xea3`.
+
+### `'T'` `'U'` `'u'` `'R'` `'r'`
+
+`'T'` (`disp:832-846`) is the builder record for the `doc+0xe93` list
+(`0x10004290`); `'U'`/`'u'` (`disp:847-862`, `disp:1036-1049`) copy a text object
+the way `'F'`/`'s'` copy a vector object. `'R'` is the one tag whose two index
+sources swap with the format level (`disp:773-790`):
 
 | level | list position | source object number |
 |---|---|---|
@@ -238,7 +272,7 @@ object's struct at `H+0x1a`; per-field byte ranges and defaults are tabulated in
 | `'$'` 0x24 | kind 2 | `p[0] == 2`: `sub+0x25 = p[1]`, `sub+0x29 = p[2]`; `== 3`: `sub+0x1d/+0x21`; `== 4`: u16s at `sub+0xb`, `sub+0xd` | `disp:189-212` |
 | | kind 3 | `p[0] == 0/1`: 4 bytes into `sub+0x31` or `sub+0x35`; `== 3`: `sub+0x28`, `sub+0x2c`; `== 4`: u16s at `sub+0x3e`, `sub+0x40` | `disp:221-251` |
 | | kind 6 | `p[0] == 5` and `sub+0xc == 0`: `sub+0x11 = p[1]` | `disp:214-219` |
-| `'C'` 0x43 / `'E'` 0x45 | current object set | `0x10003f40(p, current object, attr, 1 or 2)`. Its kind must be `0x11`, or a kind-`0x0e` cast whose linked object at `+0x2a` is one; each point's flag byte at `point+2` gets bit 0 (`'C'`) or bit 1 (`'E'`) set where the matching payload bit is set, high bit of `p[0]` being point 0, or cleared for **every** point when `attr == 0` | `disp:319-323,338-342`, `0x10003f40.c:15-49` |
+| `'C'` 0x43 / `'E'` 0x45 | current object set | `0x10003f40(p, current object, attr, 1 or 2)`. Any object but a kind-`0x11` curve is written directly; a curve is written **through its link at `+0x2a`**, and only when that target is a kind-`0x0e` cast — the guard is the `!= '\x11' \|\| …` short-circuit at `0x10003f40.c:20-21`, and it dereferences the link unchecked. In practice no file reaches that arm: the only kind-`0x11` object a file can create comes from `'L`' in its continuation form, and that branch leaves the cast current instead (`disp:654-663`). Each point's flag byte at `point+2` gets bit 0 (`'C'`) or bit 1 (`'E'`) set where the matching payload bit is set, high bit of `p[0]` being point 0, or cleared for **every** point when `attr == 0`. Kind 7's point 0 and a cast's first three points are exempt from a set | `disp:319-323,338-342`, `0x10003f40.c:15-57` |
 | `'H'` 0x48 | kind 3 (text) | `sub+0x0a`, `sub+0x0b = p[0..1]`; `sub+0x19 = clamp(u16 p[2], 2, 400)`; `attr > 4`: `sub+0x17 = clamp(u16 p[4], 2, 4000)`; `attr > 6`: `sub+0x1d`, `sub+0x1f = clamp(…, -100, 2000)`; `attr > 10`: `sub+0x1b = p[10]`; `attr > 12`: `sub+0x0b`, `sub+0x16` from `p[11..12]` — the shape byte is written twice in one record | `disp:409-471` |
 | `'J'` 0x4a | kind 3 | `sub+0xd = p[0]`; the remaining `attr-1` bytes become an interned string at `sub+0xe` (old string freed). `attr == 1` frees the string and stores nothing | `disp:504-557` |
 | | kind `0xe` | `p[0] < 3` → the string goes to `sub+0x2e + p[0]*4`, a three-slot string array | `disp:558-565` |
@@ -266,16 +300,35 @@ records between object records.
 
 ## State records
 
+Three structs are in play and the table is easier to read knowing which is which.
+`doc` is the plug-in's per-window document, the one that holds the lists at
+`0xe8f`–`0xebf`; the driver's caller passes two more to every record
+(`driver:52-53`, and `driver:38-45` refuses a call that has no container):
+
+* `show` — the driver's `param_2`, which the loop hands over unchanged for every
+  record. The size, the `'v'` byte and the `'Z'` colour land here, so a file that
+  says one of those twice keeps the last answer and every page sees it. It is
+  *not* the page, and the core keeps its fields on
+  [`Scene::document`](../../crates/evan/src/scene.rs).
+* `container` — the struct objects are attached to: `show+4` when the driver is
+  in mode 1, otherwise the last node of the chain that starts at `show+8`
+  (`driver:46-51`, `0x1000eaf0.c:17-28`). It is **one per page**: `'P'` returns 1,
+  the driver stores this page's duration and page number on a fresh node of that
+  chain and ends the call (`driver:63`, `:141-161`), and the host reads the next
+  page with a second call, whose walk lands on the node just added. So the label
+  and the `'D'` selector that live here are page statements, and each page starts
+  with them at zero.
+
 | tag | effect | evidence |
 |---|---|---|
-| `'B'` 0x42 | `doc+0x12e0 = u16 p[0]`; `doc+0x12e2 = (p[2] << 8)`; when the page is the target and `p[2] & 1` is set, the page's colour slots `+0x114`, `+0x118`, `+0x11c` get `0xffffff`, `1`, `0`, otherwise `0xffffff`, `1`, `0` from the other default set | `disp:294-318` |
-| `'I'` 0x49 | driver mode 0 or 5 | `page+0x10 = u16 p[0]`, `page+0x12 = u16 p[2]`, each `<< 4` — pixels to 1/16 px; below `0x10` they become `0x10` and `0x100`; level < 4 rejects values `> 0x10`, level ≥ 4 clamps at `0x640` (`= 0x6400`) | `disp:472-503` |
+| `'B'` 0x42 | `doc+0x12e0 = u16 p[0]` and `doc+0x12e2 = u16 p[2]` with its **low byte dropped** — the plug-in shifts right 8 and back left. Then, at driver mode 0 only, it writes `show+0x114`, `+0x118`, `+0x11c`; two of those three are values `0x10004a90` wrote when the file was opened (`0x10004a90:72-75`), so the only thing this record decides is `+0x118`: 1 when bit 0 of `p[2]` is clear, 0 when it is set | `disp:294-318` |
+| `'I'` 0x49 | driver mode 0 or 5, otherwise nothing at all happens. `show+0x10 = u16 p[0]`, `show+0x12 = u16 p[2]`, each `<< 4` — pixels to 1/16 px. Each axis independently: below `0x11` becomes `0x10`, at or above `0x640` becomes `0x640`. The two level branches look different and compute the same pair | `disp:472-503` |
 | `'O'` 0x4f | **load another EVA file.** `p[0]` is a selector, the NUL-terminated name starts at `p[1]`; it is normalised by `0x1001c160`, interned by `0x1000c440` and a 0x1a-byte loader object is created. `9vae-00wara.eva` names `00wara.eva`, `M1O47NPI.eva` names `000.eva` | `disp:667-740` |
-| `'P'` 0x50 | closes the page: `duration = attr * 0x100 + p[0]` centiseconds, clamped to 32000, stored at `doc+0x12a4`; returns 1 so the driver finalises the page | `disp:741-757` |
-| `'S'` 0x53 | the page's comment/title: frees the string at `page+0x14` and stores `attr` payload bytes as text. Skipped when the driver is in mode 1 | `disp:791-831` |
+| `'P'` 0x50 | **ends this page and this call**: `duration = attr * 0x100 + p[0]` centiseconds, clamped to 32000, stored at `doc+0x12a4`; clears the current object and container slots; returns 1, and the driver reads that as "the page is done" — it puts the duration and the page number on a node of the show's chain and returns to the host, which calls again for the next page. A duration of 0 is a real duration, not "unset" | `disp:741-757`, `driver:63`, `driver:141-161` |
+| `'S'` 0x53 | the page's comment/title: frees the string at `container+0x14` and stores `attr` payload bytes as text. Skipped when the driver is in mode 1, because then the container is the host's. The corpus carries 41 of them over 14 files, up to 19 in one file, and no page ever has two — so a second `'S'` on one page is a case no sample exercises (`tools/label_stats.py`) | `disp:791-831` |
 | `'V'` 0x56 | format level (see framing.md) | `disp:863-868` |
-| `'Z'` 0x5a | driver mode 0 | `p[0] == 1` → `page+0x122..0x124 = p[1..3]`, a 3-byte colour | `disp:872-880` |
-| `'v'` 0x76 | level < 2: `version = attr` (the pre-level-2 spelling of `'V'`); otherwise `page+0x55 = attr` | `disp:1050-1057` |
+| `'Z'` 0x5a | driver mode 0 | `p[0] == 1` → `show+0x122..0x124 = p[1..3]`, a 3-byte colour | `disp:872-880` |
+| `'v'` 0x76 | level < 2: `doc+0x16c = attr`, the same word `'V'` owns, so on an old file this record *is* the level; otherwise `show+0x55 = attr` and nothing in the draw path was found reading it | `disp:1050-1057` |
 | `'0'`–`'9'` | clear the current object | `disp:177-181` |
 | `'#'` `'N'` `'Y'` `'j'` `'n'` `'x'` | nothing | `disp:182-188` |
 
