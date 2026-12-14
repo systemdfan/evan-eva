@@ -8,12 +8,19 @@ what it rests on, and what is still guesswork.
 | Check | Result |
 |---|---|
 | `python tools/dump.py --check research/samples/*.eva` | 14/14 files tokenize to `0xff` with `consumed == filesize` |
-| `python -m unittest discover -s tests` | 80 tests, all passing |
+| `python -m unittest discover -s tests` | 81 tests, all passing |
 | `python tools/decode_stats.py` | 8539 records decoded, 0 exceptions, 3432 objects / 4331 attributes / 340 state / 280 resources / 156 ignored |
 | `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
 | `python tools/terminator_stats.py` | the terminator pair is `ff ff` in all 14 files, and nothing trails it |
-| `cargo test -p evan-format` | 30 tests: the framing suite ported from `tests/test_reader.py`, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, and 2 000 mutants of every small file per run without a panic |
+| `cargo test --workspace` | 68 tests: the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, and 2 000 mutants of every small file per run without a panic |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml` |
 | `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
+
+The Rust record layer makes two claims, and both are checked against every record of
+every sample rather than against hand-written expectations: `Body::decode(record).encode()`
+reproduces that record's payload byte for byte (8 539 records over 34 tags), and
+`encode_stream(&parse(&bytes))` reproduces the file (14 of 14). 156 of those records
+are dispatcher no-ops - 146 `'g'` and 10 `'j'` - exactly the tags that reach no case.
 
 The corpus is 14 files: 4 synthetic examples from the `difc` documentation,
 `M1O47NPI.eva` (the FlashPoint archive's `000.eva`, level 0x0101) and 9 files
@@ -58,8 +65,10 @@ disagreement is written down. A few are listed below.
   not `8192` — the two multipliers in `FUN_100043f0` are radians).
 - **Colour and line style.** `'X'` writes 12 bytes = three RGBA colourRefs at
   `struct+0x1a` for a shape and `struct+0x25` for text, where `struct` is the
-  object's block at `object+0x1a` (`FUN_100044d0`); the pen's alpha byte is the
-  GDI pen-style index. `'w'` writes `struct+2` (width), `'t'` writes `struct+4`
+  object's block at `object+0x1a` (`FUN_100044d0`). The block *begins with the
+  attribute byte* - `LENGTH` is 11, so a reader that started at the payload would
+  shift all three colours by one (`0x100044d0.c:24-35`). The pen's alpha byte is
+  the GDI pen-style index. `'w'` writes `struct+2` (width), `'t'` writes `struct+4`
   (the style bit byte), and below level 0x90 `'t'` re-packs its bits and forces
   `0xe0`. The `difc` pen-style bands (0-25 solid, 26-76 dash, 77-127 dashdotdot,
   128-178 dashdot, 179-229 dot, 230-255 null) match every `'X'` alpha byte in the
@@ -68,7 +77,12 @@ disagreement is written down. A few are listed below.
   `'s'`/`'u'` from the attribute byte; both then use the attribute again as the
   1-based splice position. Because every new object is pushed at the head of its
   type list, `difc`'s "the Mth from the end" and a walk from the head are the
-  same count.
+  same count. `'R`' is the one record whose two indices the level swaps: from
+  level 2 the attribute is the splice position and `payload[0]` is the source,
+  below it the two change places (`functions/0x10006110.c:773-790`). The corpus
+  settles the direction on its own - 1 101 of its 1 148 `'R'` records carry
+  `attr == 0`, and a source of 0 resolves to no object at all, so the other
+  reading would build almost nothing.
 - **`'D'` commands.** The command byte is at `payload[10]`, the four preceding
   b16s are a rectangle, and `attr-11` bytes of tail follow. Names, the level-0
   remap table, the `0x0d`/`0x1b` "number then sticker name" tail grammar and the
@@ -109,12 +123,21 @@ disagreement is written down. A few are listed below.
 3. **`'A'`'s affine mapping.** The field layout and the three angles are
    confirmed; the order in which they are applied comes from `difc` alone and has
    never been checked against a rendered frame.
-4. **`'B'`'s attribute-4 form.** Two b16s that `difc` also leaves unnamed. The
-   brush form (`attr 5`) is named by both sources.
-5. **`'K'` on a text object.** The plug-in always reads four b16 pairs regardless
-   of the attribute and derives the last two points; the exact source registers
-   in `0x10006110.c:607-615` look like Ghidra register mixing, so a byte-exact
-   writer should treat this corner as unresolved.
+4. **`'B'`.** Two b16s. The first goes to `doc+0x12e0`, the second's high byte to
+   `doc+0x12e2` shifted up by 8, and when the page is the record's target, bit 0 of
+   the second picks between two default sets that land at `+0x114`, `+0x118` and
+   `+0x11c` (`functions/0x10006110.c:294-318`). `difc` instead describes *two*
+   forms of this record - a style and a hatch index at `attr 5`, two unnamed words
+   otherwise - but the dispatcher branches on the attribute nowhere in this case, so
+   nothing in the plug-in can tell them apart. This build decodes the pair it
+   actually reads and claims nothing else. What the two destination words mean is
+   still unnamed by any source.
+5. **`'K'` on a text object.** The bounds are settled - it always reads two points,
+   a third from `attr` 12 up and a fourth above 15, and derives the missing ones as
+   `(gp0 + gp1 + 1) / 2` (`functions/0x10006110.c:577`, `:592`) - but between `attr`
+   12 and 15 the fourth point is left at whatever the object already held, and the
+   exact source registers in `0x10006110.c:607-615` look like Ghidra register mixing,
+   so a byte-exact writer should treat that corner as unresolved.
 6. **Sound.** The MCI layer (`mciSendStringA`, commands `0x04`-`0x07`) is unmapped.
 7. **The timer.** Ghidra never recovered the containing function for the
    `SetTimer` callback; the gap is `0x100228d2`-`0x10022970` and needs

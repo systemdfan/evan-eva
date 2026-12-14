@@ -163,11 +163,19 @@ class VectorTest(unittest.TestCase):
         self.assertTrue(any("points present" in note for note in out.notes),
                         out.notes)
 
-    def test_R_names_the_source_and_the_point_it_pan_to(self):
+    def test_R_names_the_source_and_the_place_it_splices_in(self):
+        # From level 2 the attribute is the splice position and p[0] the source
+        # object (`0x10006110.c:773-790`, `0x100040d0.c:24-45`).
         got = fields("R", 3, b"\x02\x12\x34\x00\x64")
-        self.assertEqual(got["source"], "#3 from the end")
+        self.assertEqual(got["position"], 3)
+        self.assertEqual(got["source"], "#2 from the newest")
         self.assertEqual(got["x"], 0x1234)
         self.assertEqual(got["y"], 100)
+
+    def test_below_level_two_the_two_index_sources_swap(self):
+        got = fields("R", 3, b"\x02\x12\x34\x00\x64", level=1)
+        self.assertEqual(got["position"], 2)
+        self.assertEqual(got["source"], "#3 from the newest")
 
     def test_copies_read_their_source_from_different_places(self):
         # 'F'/'U' take a b16 from the payload, 's'/'u' the attribute byte.

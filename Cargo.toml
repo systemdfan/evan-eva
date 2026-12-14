@@ -45,3 +45,7 @@ missing_panics_doc = "allow"
 # In a test `assert!(record.body.is_empty())` says what is meant; the lint wants an
 # `assert_eq!` against an empty array literal, which reads worse.
 assert_is_empty = "allow"
+# Reading and writing a record is one arm per tag, which is the shape a format with
+# 35 tags in the corpus has; splitting `decode_object` or `encode` would move lines
+# between functions without removing a single one.
+too_many_lines = "allow"

@@ -46,21 +46,26 @@
 //!
 //! ## Reading order
 //!
-//! [`Error`] lists what can go wrong, [`framing`] explains the byte layout, and
-//! [`Stream`] is where a file arrives. The corpus check in
-//! `tests/corpus.rs` is the executable summary of what "correct" means here.
+//! [`Error`] lists what can go wrong, [`framing`] explains the byte layout,
+//! [`Stream`] is where a file arrives, and [`Body`] is what the bytes inside a
+//! record mean. The corpus check in `tests/corpus.rs` and the typed round-trip in
+//! `tests/typed.rs` are the executable summary of what "correct" means here.
 
 #![no_std]
 
 extern crate alloc;
 
+pub mod body;
 pub mod error;
 pub mod framing;
 pub mod level;
+pub mod write;
 
+pub use body::Body;
 pub use error::Error;
 pub use framing::{
-    iter_records, parse, parse_header, payload_length, Header, Record, Status, Stream,
-    EMBEDDED_MAGIC, LOWERCASE, MAGIC, TAG_BINARY, TAG_END, TAG_RESYNC, TAG_VERSION,
+    fixed_payload_length, iter_records, parse, parse_header, payload_length, Header, Record,
+    Status, Stream, EMBEDDED_MAGIC, LOWERCASE, MAGIC, TAG_BINARY, TAG_END, TAG_RESYNC, TAG_VERSION,
 };
 pub use level::Level;
+pub use write::{encode_stream, Writer, TERMINATOR};

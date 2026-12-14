@@ -710,7 +710,6 @@ def _decode_copy(rec: Record, out: Decoded, r: _Reader, level: int,
     (``0x10003b50.c:24-37``), so ``'F'`` and ``'U'`` need an attribute of 2 to
     carry their two payload bytes at all.
     """
-    out.fields["link"] = rec.attr
     out.fields["position"] = rec.attr
     if source_from == "attr":
         out.fields["source"] = f"#{rec.attr} from the newest"
@@ -726,13 +725,27 @@ def _decode_copy(rec: Record, out: Decoded, r: _Reader, level: int,
 
 
 def _decode_translated(rec: Record, out: Decoded, r: _Reader, level: int) -> None:
-    """``'R'``: a copy of a shape, panned so its first point lands on x,y."""
-    _get(out, r, "slot", 0, "u8")
-    out.fields["source"] = f"#{rec.attr} from the end"
-    out.fields["link"] = rec.attr
+    """``'R'``: a copy of a shape, panned so its first point lands on x,y.
+
+    The two indices swap with the format level (``0x10006110.c:773-790``).  From
+    level 2 the attribute is the position the new object splices in at
+    (``FUN_10003b50``) and ``p[0]`` is the source object, which ``FUN_100040d0``
+    resolves by walking that many nodes from the head of ``doc+0xe9b`` and
+    requiring kind 2 (``0x100040d0.c:24-45``); below level 2 the two sources swap.
+
+    A zero position means "join the head", which is what 1101 of the corpus' 1148
+    ``'R'`` records do - and the reason the source cannot be the attribute: with
+    ``param_3 == 0`` the walk yields no object and the builder returns -1, so under
+    the other reading most of the corpus would draw nothing.
+    """
+    slot = _get(out, r, "slot", 0, "u8")
     if level < 2:
-        out.notes.append("level < 2: the plug-in reads the two index fields "
-                         "the other way round")
+        position, source = slot, rec.attr
+    else:
+        position, source = rec.attr, slot
+    out.fields["position"] = position
+    if source is not None:
+        out.fields["source"] = f"#{source} from the newest"
     x = _get(out, r, "x", 1, "s16")
     y = _get(out, r, "y", 3, "s16")
     if x is not None and y is not None:

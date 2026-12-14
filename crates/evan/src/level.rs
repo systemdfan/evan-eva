@@ -107,9 +107,15 @@ impl Level {
 
     /// Whether `'R'` reads its two index fields in the modern order.
     ///
-    /// Below level 2 the list position is `attr` and the source object is `p[0]`;
-    /// from level 2 they swap (`functions/0x10006110.c:773-790`). `difc` documents
-    /// the other order, and the plug-in's is what the samples were written with.
+    /// The plug-in swaps them at level 2 (`functions/0x10006110.c:773-790`): from
+    /// level 2 the attribute is the position the new object splices into the list
+    /// and `p[0]` is the source object, below level 2 the two are reversed.
+    ///
+    /// The direction matters, and only one way round survives the corpus: with the
+    /// source as `p[0]`, the 1101 `'R'` records of 1148 that carry `attr = 0` mean
+    /// "splice at the head". With the source as the attribute, `FUN_100040d0` gets
+    /// `param_3 = 0`, resolves no object and returns -1, so most of the corpus would
+    /// build nothing at all. `difc` documents the reversed order.
     #[must_use]
     pub fn swaps_record_indices(self) -> bool {
         self.0 >= 2

@@ -153,6 +153,65 @@ impl<'a> Header<'a> {
     }
 }
 
+/// Big-endian reads over a record payload.
+///
+/// Every multi-byte integer in EVA is big-endian: `FUN_100043a0` reads a 16-bit
+/// value as `b[i] << 8 | b[i + 1]` (`dispatcher:254`, `dispatcher:864`) and
+/// `FUN_100043c0` reads 32 bits the same way (`dispatcher:166`).
+///
+/// This is one trait rather than a helper per module because the byte order is a
+/// fact about the format: two implementations of "read a b16" is two chances for
+/// the record layer and the field layer to disagree about it. Every read is
+/// checked and returns `None` instead of panicking - a truncated record is a fact
+/// about a file, not a bug in the reader.
+pub(crate) trait Payload {
+    /// `self[index]`.
+    fn byte(&self, index: usize) -> Option<u8>;
+    /// A big-endian `u16` at `self[index..index + 2]`.
+    fn u16_at(&self, index: usize) -> Option<u16>;
+    /// A big-endian signed `i16`, the plug-in's `(short)` reads.
+    fn s16_at(&self, index: usize) -> Option<i16>;
+    /// A big-endian `u32` at `self[index..index + 4]`.
+    fn u32_at(&self, index: usize) -> Option<u32>;
+    /// A big-endian signed `i32`.
+    fn s32_at(&self, index: usize) -> Option<i32>;
+    /// `self` from `index` to the first `0x00`, or to the end; empty if `index`
+    /// is past the end.
+    fn to_nul(&self, index: usize) -> &[u8];
+}
+
+impl Payload for [u8] {
+    fn byte(&self, index: usize) -> Option<u8> {
+        self.get(index).copied()
+    }
+
+    fn u16_at(&self, index: usize) -> Option<u16> {
+        let pair = self.get(index..index + 2)?;
+        Some(u16::from_be_bytes([pair[0], pair[1]]))
+    }
+
+    fn s16_at(&self, index: usize) -> Option<i16> {
+        self.u16_at(index).map(|value| value as i16)
+    }
+
+    fn u32_at(&self, index: usize) -> Option<u32> {
+        let quad = self.get(index..index + 4)?;
+        Some(u32::from_be_bytes([quad[0], quad[1], quad[2], quad[3]]))
+    }
+
+    fn s32_at(&self, index: usize) -> Option<i32> {
+        self.u32_at(index).map(|value| value as i32)
+    }
+
+    fn to_nul(&self, index: usize) -> &[u8] {
+        let rest = self.get(index..).unwrap_or(&[]);
+        match rest.iter().position(|byte| *byte == 0) {
+            Some(end) => &rest[..end],
+            None => rest,
+        }
+    }
+}
+
 /// One record: its two-byte head and every byte the reader consumed after them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Record<'a> {
@@ -203,34 +262,32 @@ impl<'a> Record<'a> {
     /// `body[index]`.
     #[must_use]
     pub fn u8(&self, index: usize) -> Option<u8> {
-        self.body.get(index).copied()
+        self.body.byte(index)
     }
 
     /// A big-endian `u16` at `body[index..index + 2]`.
     #[must_use]
     pub fn u16(&self, index: usize) -> Option<u16> {
-        let pair = self.body.get(index..index + 2)?;
-        Some(u16::from_be_bytes([pair[0], pair[1]]))
+        self.body.u16_at(index)
     }
 
     /// A big-endian signed `i16`, the plug-in's `(short)` reads.
     #[must_use]
     pub fn s16(&self, index: usize) -> Option<i16> {
-        self.u16(index).map(|v| v as i16)
+        self.body.s16_at(index)
     }
 
     /// A big-endian `u32` at `body[index..index + 4]`.
     #[must_use]
     pub fn u32(&self, index: usize) -> Option<u32> {
-        let quad = self.body.get(index..index + 4)?;
-        Some(u32::from_be_bytes([quad[0], quad[1], quad[2], quad[3]]))
+        self.body.u32_at(index)
     }
 
     /// A big-endian signed `i32`, which is how the plug-in stores angles and
     /// deltas.
     #[must_use]
     pub fn s32(&self, index: usize) -> Option<i32> {
-        self.u32(index).map(|v| v as i32)
+        self.body.s32_at(index)
     }
 
     /// `body` from `index` to the first `0x00`, or to the end.
@@ -240,11 +297,7 @@ impl<'a> Record<'a> {
     /// byte-exactly.
     #[must_use]
     pub fn bytes(&self, index: usize) -> &'a [u8] {
-        let rest = self.body.get(index..).unwrap_or(&[]);
-        match rest.iter().position(|byte| *byte == 0) {
-            Some(end) => &rest[..end],
-            None => rest,
-        }
+        self.body.to_nul(index)
     }
 
     /// The same slice, named for the C-string records (`'J'`, `'S'`, `'O'`).

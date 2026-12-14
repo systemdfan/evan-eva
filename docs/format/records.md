@@ -30,10 +30,10 @@ with a fixed or zero length it is the record's value or list index.
 
 * **Object records** allocate an object, append it to a list, and make it the
   current object: `'@' 'A' 'D' 'F' 'G' 'L' 'Q' 'R' 'T' 'U' 'r' 's' 'u'`.
-* **Attribute records** modify the current object only: `'$' 'H' 'I' 'J' 'K'
-  'Z' 'a' 'c' 'd' 'e' 'f' 'i' 'o' 'q' 't' 'w' 'y' 'z' '!'`.
-* **State records** change the document, page or version: `'B' 'P' 'S' 'V' 'v'
-  'O' 'X' 'C' 'E'` and the digits `0`–`9`.
+* **Attribute records** modify the current object only: `'$' '!' 'C' 'E' 'H' 'J'
+  'K' 'X' 'a' 'c' 'd' 'e' 'f' 'i' 'o' 'q' 't' 'w' 'y' 'z'`.
+* **State records** change the document, page or version: `'B' 'I' 'O' 'P' 'S'
+  'V' 'v' 'Z'` and the digits `0`–`9`, which clear the current object.
 * **Ignored**: `'#' 'N' 'Y' 'j' 'n' 'x'`, plus every tag with no case in
   `disp:162-1065`. Unknown tags are skipped because their length still comes out
   of `attr`, which is what makes newer files readable by this 1998 plug-in.
@@ -238,13 +238,13 @@ object's struct at `H+0x1a`; per-field byte ranges and defaults are tabulated in
 | `'$'` 0x24 | kind 2 | `p[0] == 2`: `sub+0x25 = p[1]`, `sub+0x29 = p[2]`; `== 3`: `sub+0x1d/+0x21`; `== 4`: u16s at `sub+0xb`, `sub+0xd` | `disp:189-212` |
 | | kind 3 | `p[0] == 0/1`: 4 bytes into `sub+0x31` or `sub+0x35`; `== 3`: `sub+0x28`, `sub+0x2c`; `== 4`: u16s at `sub+0x3e`, `sub+0x40` | `disp:221-251` |
 | | kind 6 | `p[0] == 5` and `sub+0xc == 0`: `sub+0x11 = p[1]` | `disp:214-219` |
+| `'C'` 0x43 / `'E'` 0x45 | current object set | `0x10003f40(p, current object, attr, 1 or 2)`. Its kind must be `0x11`, or a kind-`0x0e` cast whose linked object at `+0x2a` is one; each point's flag byte at `point+2` gets bit 0 (`'C'`) or bit 1 (`'E'`) set where the matching payload bit is set, high bit of `p[0]` being point 0, or cleared for **every** point when `attr == 0` | `disp:319-323,338-342`, `0x10003f40.c:15-49` |
 | `'H'` 0x48 | kind 3 (text) | `sub+0x0a`, `sub+0x0b = p[0..1]`; `sub+0x19 = clamp(u16 p[2], 2, 400)`; `attr > 4`: `sub+0x17 = clamp(u16 p[4], 2, 4000)`; `attr > 6`: `sub+0x1d`, `sub+0x1f = clamp(…, -100, 2000)`; `attr > 10`: `sub+0x1b = p[10]`; `attr > 12`: `sub+0x0b`, `sub+0x16` from `p[11..12]` — the shape byte is written twice in one record | `disp:409-471` |
-| `'I'` 0x49 | driver mode 0 or 5 | `page+0x10 = u16 p[0]`, `page+0x12 = u16 p[2]`, each `<< 4` — pixels to 1/16 px; below `0x10` they become `0x10` and `0x100`; level < 4 rejects values `> 0x10`, level ≥ 4 clamps at `0x640` (`= 0x6400`) | `disp:472-503` |
 | `'J'` 0x4a | kind 3 | `sub+0xd = p[0]`; the remaining `attr-1` bytes become an interned string at `sub+0xe` (old string freed). `attr == 1` frees the string and stores nothing | `disp:504-557` |
 | | kind `0xe` | `p[0] < 3` → the string goes to `sub+0x2e + p[0]*4`, a three-slot string array | `disp:558-565` |
 | `'K'` 0x4b | kind 2 | u16s `p[0..7]` → control points 0 and 1 (`sub+6/+8`, `sub+0xb/+0xd`); if `attr < 0xc` control point 2 is **derived** as `(cp0 + cp1 + 1) / 2` and point 3 is copied from it; `attr >= 0xc` reads cp2 from `p[8..11]`; `attr > 0xf` reads cp3 from `p[12..15]` | `disp:569-598` |
 | | kind 3 | same four control points at `sub+0x39 … +0x4a` | `disp:599-628` |
-| `'Z'` 0x5a | driver mode 0 | `p[0] == 1` → `page+0x122..0x124 = p[1..3]`, a 3-byte colour | `disp:872-880` |
+| `'X'` 0x58 | current object set, kind 2 or 3 | the colour record: `0x100044d0(doc, current object, attr, p)` copies **twelve bytes starting with `attr`** into `sub+0x1a` (kind 2) or `sub+0x25` (kind 3) — three four-byte colour references, `r g b a` in that order: fill 0, fill 1, pen. So `attr` is fill 0's red byte and `LENGTH` 11 covers the other eleven. Below level `0x101` it then copies the first alpha over the second, and zeroes the pen's style byte for a text object | `disp:869-871`, `0x100044d0.c:20-52` |
 | `'a'` 0x61 | kind 3 | `sub+0x14 = attr` | `disp:881-892` |
 | `'c'` 0x63 | kind 3 | `sub+9 = attr` | `disp:893-895` |
 | `'d'` 0x64 | kind 2 | `sub+5 = attr`, and `attr` 6…10 folds into the top bits of `sub+4` (`0x60 0x80 0xa0 0xc0 0xc0`) keeping its low 5 bits; `attr > 10` → 0 | `disp:915-942` |
@@ -269,25 +269,26 @@ records between object records.
 | tag | effect | evidence |
 |---|---|---|
 | `'B'` 0x42 | `doc+0x12e0 = u16 p[0]`; `doc+0x12e2 = (p[2] << 8)`; when the page is the target and `p[2] & 1` is set, the page's colour slots `+0x114`, `+0x118`, `+0x11c` get `0xffffff`, `1`, `0`, otherwise `0xffffff`, `1`, `0` from the other default set | `disp:294-318` |
-| `'C'` 0x43 / `'E'` 0x45 | `0x10003f40(payload, current object, size, 1 or 2)` — one builder, two modes | `disp:319-323,338-342` |
+| `'I'` 0x49 | driver mode 0 or 5 | `page+0x10 = u16 p[0]`, `page+0x12 = u16 p[2]`, each `<< 4` — pixels to 1/16 px; below `0x10` they become `0x10` and `0x100`; level < 4 rejects values `> 0x10`, level ≥ 4 clamps at `0x640` (`= 0x6400`) | `disp:472-503` |
 | `'O'` 0x4f | **load another EVA file.** `p[0]` is a selector, the NUL-terminated name starts at `p[1]`; it is normalised by `0x1001c160`, interned by `0x1000c440` and a 0x1a-byte loader object is created. `9vae-00wara.eva` names `00wara.eva`, `M1O47NPI.eva` names `000.eva` | `disp:667-740` |
 | `'P'` 0x50 | closes the page: `duration = attr * 0x100 + p[0]` centiseconds, clamped to 32000, stored at `doc+0x12a4`; returns 1 so the driver finalises the page | `disp:741-757` |
 | `'S'` 0x53 | the page's comment/title: frees the string at `page+0x14` and stores `attr` payload bytes as text. Skipped when the driver is in mode 1 | `disp:791-831` |
 | `'V'` 0x56 | format level (see framing.md) | `disp:863-868` |
+| `'Z'` 0x5a | driver mode 0 | `p[0] == 1` → `page+0x122..0x124 = p[1..3]`, a 3-byte colour | `disp:872-880` |
 | `'v'` 0x76 | level < 2: `version = attr` (the pre-level-2 spelling of `'V'`); otherwise `page+0x55 = attr` | `disp:1050-1057` |
-| `'X'` 0x58 | `0x100044d0(doc, current object, attr, p)` over 11 payload bytes — the motion/animation record | `disp:869-871` |
 | `'0'`–`'9'` | clear the current object | `disp:177-181` |
 | `'#'` `'N'` `'Y'` `'j'` `'n'` `'x'` | nothing | `disp:182-188` |
 
 ## Ignored tags
 
 `disp:162-1065` has no case for `0x25`–`0x2f`, `0x4d 'M'`, `0x57 'W'`,
-`0x5b`–`0x60`, `0x62 'b'` (handled as a resource, `disp:118-153`), `0x67`–`0x68`,
-`0x6b`–`0x6d`, `0x70`, `0x7b`, `0x7c`, `0x7d`, `'h' 'k' 'l' 'm' 'p' 'g' 'K' 'H'`
-above `0x61` where unlisted, `0x80`–`0xfe`. They are consumed with `LENGTH =
+`0x5b`–`0x60`, `0x67 'g'`, `0x68 'h'`, `0x6b`–`0x6d`, `0x70 'p'`, `0x7b`–`0x7f` and
+`0x80`–`0xfe`. They are consumed with `LENGTH =
 attr` and dropped. **This is the format's forward-compatibility mechanism**: a
 writer can introduce a tag and old players skip it as long as they can compute
-its length.
+its length. The six bytes `'#' 'N' 'Y' 'j' 'n' 'x'` do have a shared `case`, which
+only breaks (`disp:182-188`), so they are skipped the same way; `'b'` has its own
+case and is handled as a resource (`disp:118-153`).
 
 ## Where this leaves the semantics
 

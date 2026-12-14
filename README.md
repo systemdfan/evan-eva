@@ -27,7 +27,7 @@ core is verified against; the `evan` command line is milestone M4.
 
 | Path | What it is | License |
 |---|---|---|
-| `crates/evan/` | the core: `no_std`, framing, records, scene, time, display list | MPL-2.0 |
+| `crates/evan/` | the core: `no_std`, framing, typed records, re-serialisation (scene, time and the display list are M2 and M3) | MPL-2.0 |
 | `crates/evan-cli/` | `evan info`, `dump`, `frame`, `check` *(arriving with M4)* | GPL-3.0-or-later |
 | `docs/format/framing.md` | the byte-exact record stream: lengths, terminator, resync, embedded resources, header | GFDL-1.3-only |
 | `docs/format/records.md` | the tag dictionary - what every record does, with a pseudocode line citation each | GFDL-1.3-only |
@@ -37,7 +37,7 @@ core is verified against; the `evan` command line is milestone M4.
 | `src/eva/reader.py` | the tokenizer - kept as the *oracle* the Rust core is diffed against | GPL-3.0-or-later |
 | `src/eva/decoder.py` | the semantic layer: names, units, clamps, per-tag decoders | GPL-3.0-or-later |
 | `tools/` | the instruments used to check every claim against 14 real files | GPL-3.0-or-later |
-| `tests/` | 80 Python tests, most of them assertions about the plug-in rather than this code | GPL-3.0-or-later |
+| `tests/` | 81 Python tests, most of them assertions about the plug-in rather than this code | GPL-3.0-or-later |
 | `research/` | provenance notes; the third-party files themselves are not in git | CC0-1.0 |
 
 ## Building and checking

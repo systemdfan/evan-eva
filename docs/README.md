@@ -64,7 +64,9 @@ python tools/find_fn.py 0x100228e0        # which function covers an address
 python tools/pe_at.py 0x10060094          # raw bytes behind an address
 ```
 
-The Rust core re-checks the framing claims:
+The Rust core re-checks the framing and record-layer claims against the same files -
+every record re-encoded to the bytes it came from, and every file rebuilt through the
+writer:
 
 ```
 cargo test --workspace                    # unit, corpus and mutation tests

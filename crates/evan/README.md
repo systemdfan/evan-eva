@@ -23,11 +23,20 @@ audit.
 | Module | What it answers |
 |---|---|
 | [`framing`] | the `LENGTH` table, the `#` header, `0x00` resynchronisation, the `0xff` terminator, `'b'` inline resources |
+| [`Body`] | what the bytes after a record's attribute byte *are* - every tag the corpus uses, and no more |
 | [`Level`] | what the `'V'` record's format level changes - one predicate per gate in the plug-in, each citing the pseudocode line |
 | [`Error`] | the plug-in's own failure modes, including the difference between "cut off" and "not EVA" |
+| [`Writer`] | how to write a stream back: byte-for-byte for records read from a file, field by field for records built here |
 
-The scene builder, the per-frame evaluator and the writer land on top of these in
-later milestones; nothing here knows what an object *is*.
+Nothing here knows what an object *is*: no scene graph, no key-frame interpolation,
+no colour management. Those are the next milestones' questions, and this layer's job
+is to hand them bytes they can trust.
+
+Two claims hold it together, and `tests/` checks both against all fourteen samples:
+`Body::decode(record).encode()` reproduces the record's own payload, and
+`encode_stream(&parse(&bytes))` reproduces the file. All 8 539 of the corpus' records
+satisfy the first, which is what lets an editor rewrite one object without disturbing
+any other.
 
 ## License
 
