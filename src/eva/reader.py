@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Tokenizer for Sharp EVA streams.
 
 The record framing implemented here is a direct transcription of the plug-in's

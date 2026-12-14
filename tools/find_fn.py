@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 #!/usr/bin/env python3
 """Find the function that contains an address, from the Ghidra export index.
 

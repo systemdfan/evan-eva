@@ -30,6 +30,40 @@ Line numbers in the documentation are the file's own 1-based lines, counting the
 eight `//` header comment lines that REA prepends, i.e. the numbers `grep -n`
 reports.
 
+## Open the binary in the Ghidra GUI instead
+
+The REA bridge holds its analysis inside its own process and writes no project a
+person can open - the project it uses lives under `%TEMP%` and its versioned
+store is empty.  So a browsing session is made from the same DLL, once:
+
+```
+set JAVA_HOME=C:\Users\User\tools\jdk25
+"C:\Program Files\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat" ^
+    research\ghidra\project npeva ^
+    -import "C:\Flashpoint\FPSoftware\Netscape4\Communicator\Program\Plugins\npeva32.dll"
+
+"C:\Program Files\ghidra_12.2_PUBLIC\ghidraRun.bat" research\ghidra\project\npeva.gpr
+```
+
+In the project, double-click `/npeva32.dll` to open it in the CodeBrowser, then
+press `G` and type an address from the table below to jump straight to it.  Two
+things do not carry over from the dump:
+
+- A `functions/0x<addr>.c` **line number is not a GUI line number**.  The dump's
+  lines count REA's header comments and its own blank lines.  Navigate by address.
+- Function names do match (`FUN_10006110`), because both runs use Ghidra's default
+  analysis profile.  If you change analysis options - or load the C11/OSX/Windows
+  class-recovery plugins REA enables - the names and the recovery results drift,
+  and then the citations no longer line up.
+
+Ghidra remembers the JDK it used in `%APPDATA%\ghidra\ghidra_12.2_PUBLIC\java_home.save`,
+which currently points at `C:\Users\User\tools\jdk25`.  If that file is missing,
+set `JAVA_HOME` to that JDK before launching: Ghidra 12.2 will not start on an
+older Java, and `ghidraRun.bat` fails with a message that does not say so.
+
+The project keeps its own copy of the plug-in's bytes plus the derived analysis, so
+it stays out of git along with the pseudocode dump.
+
 ## Functions worth opening first
 
 | address | role |

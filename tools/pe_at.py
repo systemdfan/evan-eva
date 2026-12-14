@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 #!/usr/bin/env python3
 """Read strings and bytes out of a PE image by virtual address.
 

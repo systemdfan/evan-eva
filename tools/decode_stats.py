@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Decode every sample and report what the decoder could and could not say.
 
     python tools/decode_stats.py            # one line per file, then the notes

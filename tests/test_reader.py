@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Tests for the EVA record tokenizer (:mod:`eva.reader`).
 
 The framing rules under test are the ones recovered from the plug-in's

@@ -11,6 +11,9 @@ what it rests on, and what is still guesswork.
 | `python -m unittest discover -s tests` | 80 tests, all passing |
 | `python tools/decode_stats.py` | 8539 records decoded, 0 exceptions, 3432 objects / 4331 attributes / 340 state / 280 resources / 156 ignored |
 | `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
+| `python tools/terminator_stats.py` | the terminator pair is `ff ff` in all 14 files, and nothing trails it |
+| `cargo test -p evan-format` | 30 tests: the framing suite ported from `tests/test_reader.py`, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, and 2 000 mutants of every small file per run without a panic |
+| `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
 
 The corpus is 14 files: 4 synthetic examples from the `difc` documentation,
 `M1O47NPI.eva` (the FlashPoint archive's `000.eva`, level 0x0101) and 9 files
@@ -50,8 +53,9 @@ disagreement is written down. A few are listed below.
   casts, `0xeab` members), the format level at `0x16c` and the page duration at
   `0x12a4`.
 - **Units.** Coordinates are big-endian signed 16-bit in sixteenths of a pixel,
-  clamped to ±32000; durations are centiseconds; angles are 1/4000 of a degree
-  above level 0x91 and 1/8192 of a turn below it.
+  clamped to ±32000; durations are centiseconds; an angle unit is 1/4000 of a
+  degree from level `0x91` and 1/8192 of a degree below it (`2 949 120` a turn,
+  not `8192` — the two multipliers in `FUN_100043f0` are radians).
 - **Colour and line style.** `'X'` writes 12 bytes = three RGBA colourRefs at
   `struct+0x1a` for a shape and `struct+0x25` for text, where `struct` is the
   object's block at `object+0x1a` (`FUN_100044d0`); the pen's alpha byte is the

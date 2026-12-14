@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """EVA (Extended Vector Animation) — open research implementation.
 
 Sharp's EVA vector-animation format, reverse engineered from the shipping

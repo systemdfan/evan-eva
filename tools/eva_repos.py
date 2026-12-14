@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Enumerate GitHub repositories that are likely to hold EVA samples.
 
     python tools/eva_repos.py [--user dnjiro]

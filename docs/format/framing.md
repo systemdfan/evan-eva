@@ -77,8 +77,10 @@ form and the lowercase tags as a one-byte-per-record form.
 
 A tag of `0xff` ends the stream: the switch returns `2` to the driver
 (`dispatcher:1063-1064`), which stops the loop. The attribute byte is read but
-never examined; both bytes are `0xff` in all five samples because the previous
-record pulled them in as its two-byte tail.
+never examined; both bytes are `0xff` in all 14 corpus files
+(`python tools/terminator_stats.py` prints the pair per file), because the previous
+record pulled them in as its two-byte tail. A reader must accept anything in the
+second byte, because the plug-in does.
 
 ### Tag `0x00` is resynchronisation, not a record
 
@@ -133,9 +135,15 @@ negative = an error, where `-2` is a short read and `-6` an unsupported version
 (`dispatcher:1082-1089`). Page duration is stashed at `doc+0x12a4` in centiseconds
 and copied into the finished page object by the driver (`driver:159`).
 
-## Reference implementation
+## Reference implementations
 
 `src/eva/reader.py` implements exactly these rules, with no per-tag knowledge
-beyond the length table. `tools/dump.py` prints the record list; `--bytes` adds
-raw payloads, `--check` makes the exit code non-zero unless a file both ends on
-`0xff` and consumes every byte.
+beyond the length table; it is the oracle. `crates/evan/src/framing.rs` is the
+same rules in Rust (`MPL-2.0`, `no_std`), and
+`crates/evan/tests/golden/framing.tsv` - written from the Python by
+`python tools/framing_golden.py` - is what keeps the two from drifting.
+
+`tools/dump.py` prints the record list; `--bytes` adds raw payloads, `--check`
+makes the exit code non-zero unless a file both ends on `0xff` and consumes every
+byte. `cargo test -p evan-format --test corpus` asserts the same thing, plus that
+the records tile the file and re-serialise byte-exactly.

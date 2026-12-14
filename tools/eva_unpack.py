@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Find EVA content that FlashPoint actually has on disk.
 
     python tools/eva_unpack.py [--out research/samples] [--limit N] [--list]

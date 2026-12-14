@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Check the documented reading of a tag's payload against the whole corpus.
 
 Each check is a numeric property the format notes predict, so a prediction can be

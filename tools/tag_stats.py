@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Report what the sample corpus actually contains, per tag byte.
 
     python tools/tag_stats.py [GLOB ...] [--top 12]

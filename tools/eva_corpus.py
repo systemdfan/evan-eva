@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """List FlashPoint's EVA entries with the content hash the Archive used.
 
     python tools/eva_corpus.py [--limit 40] [--json]

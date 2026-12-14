@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Semantic layer over the EVA tokenizer.
 
 ``reader.py`` knows the framing only.  This module knows what the tags *mean*, as
@@ -28,7 +30,8 @@ from typing import Any, Callable
 
 from .reader import Record, Stream, parse
 
-#: Level at or above which 'A' angles are 1/4000 of a degree (1 440 000 a turn).
+#: Level at or above which an angle unit is 1/4000 of a degree (1 440 000 a turn);
+#: below it the unit is 1/8192 of a degree (2 949 120 a turn).
 ANGLE_LEVEL_SPLIT = 0x91
 #: Below this level the 'D' command codes are remapped (``0x10008170.c:46-63``).
 LEGACY_LEVEL = 1
@@ -299,8 +302,16 @@ def pixels(value: int) -> float:
 
 
 def angle(raw: int, level: int) -> float:
-    """Stored angle to degrees; ``difc`` gives 1 degree = 4000 units."""
-    return raw * 360.0 / (1440000 if level >= ANGLE_LEVEL_SPLIT else 8192.0)
+    """Stored angle to degrees.
+
+    ``FUN_100043f0`` multiplies the stored b32 by ``2.1305288720024957e-06`` below
+    level ``0x91`` and by ``4.363323129861111e-06`` from it
+    (``functions/0x100043f0.c:17-21``).  Both constants are radians: the first is
+    ``(pi/180)/8192``, so the old unit is 1/8192 **of a degree** - 2 949 120 of them
+    in a turn - and the second is ``2pi/1440000``, the ``difc`` note's "1 degree =
+    4000 units".
+    """
+    return raw * 360.0 / 1440000 if level >= ANGLE_LEVEL_SPLIT else raw / 8192.0
 
 
 def pen_style(value: int) -> str:

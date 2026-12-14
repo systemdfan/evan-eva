@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 #!/usr/bin/env python3
 """Hex dump helper for EVA research: tools/hexdump.py FILE [LENGTH]."""
 import sys

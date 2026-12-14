@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Look up a FlashPoint catalogue record by a fragment of any field.
 
     python tools/find_eva_entry.py m1o47 [--platform EVA] [--limit 5]

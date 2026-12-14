@@ -1,0 +1,23 @@
+[package]
+name = "evan-format"
+description = "Reader, writer and frame evaluator for EVA (Extended Vector Animation), the vector animation format Sharp shipped with its Zaurus PDAs. Independent implementation, not affiliated with or endorsed by Sharp."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# MPL-2.0 and not the workspace's GPL so that a proprietary player or editor can
+# link the parser; everything in this repository that *uses* it stays GPL.
+license = "MPL-2.0"
+keywords = ["eva", "vector", "animation", "graphics", "parser-implementations"]
+categories = ["encoding", "multimedia::images", "parser-implementations"]
+readme = "README.md"
+exclude = ["/fixtures"]
+
+[dependencies]
+# None on purpose: the core is no_std + alloc and has to build for
+# wasm32-unknown-unknown, so every dependency has to earn its place.
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -6,6 +6,14 @@ played `.eva` files in 1990s browsers). Everything here is derived from that
 binary plus a corpus of real files; nothing is copied from an unattributed
 specification.
 
+> EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed by Sharp.
+
+These documents are `GFDL-1.3-only` ([`../LICENSES/GFDL-1.3-only.txt`](../LICENSES/GFDL-1.3-only.txt)),
+and you may use them under a later version of that licence at your option. The
+implementation they describe is `crates/evan/` (`MPL-2.0`); the Python one in
+`src/eva/` is the oracle the Rust core is diffed against, and
+`crates/evan/tests/golden/framing.tsv` is where the two are forced to agree.
+
 Read in this order:
 
 | document | what it answers |
@@ -49,10 +57,20 @@ python tools/verify_tags.py X t d O       # numeric predictions vs the corpus
 python tools/decode_stats.py -v           # what the decoder could not say
 python tools/blob_stats.py                # classify the inline 'b' resources
 python tools/d_commands.py                # the 'D' command-code histogram
+python tools/terminator_stats.py          # what the 0xff terminator's second byte is
 python tools/callgraph.py --callers FUN_10006110
 python tools/show_records.py -t D -n 5 research/samples/9vae-stamp.eva
 python tools/find_fn.py 0x100228e0        # which function covers an address
 python tools/pe_at.py 0x10060094          # raw bytes behind an address
+```
+
+The Rust core re-checks the framing claims:
+
+```
+cargo test --workspace                    # unit, corpus and mutation tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build -p evan-format --target wasm32-unknown-unknown
+python tools/framing_golden.py --check    # regenerate the goldens from src/eva
 ```
 
 ## Samples

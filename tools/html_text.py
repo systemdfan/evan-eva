@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Strip HTML to readable text so a prior-art page can be read without a browser.
 
     python tools/html_text.py research/prior-art/difc/struct.html > research/prior-art/difc/struct.txt

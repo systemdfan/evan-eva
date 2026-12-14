@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Collect real .eva samples for the corpus.
 
     python tools/eva_fetch.py [--out research/samples/incoming] [--tries 3]

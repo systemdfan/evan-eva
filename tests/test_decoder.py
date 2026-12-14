@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 evan authors
 """Tests for the semantic layer (:mod:`eva.decoder`).
 
 Each test names a field the plug-in writes or a clamp it applies, with the
@@ -258,11 +260,16 @@ class CastTest(unittest.TestCase):
         self.assertTrue(fields("A", 0x21, payload, level=0x101)["phi"]
                         .startswith("360.00"))
 
-    def test_below_level_0x91_the_same_bytes_are_8192_per_turn(self):
-        raw = (1440000).to_bytes(4, "big")
-        payload = b"\x00" * 0x15 + raw + b"\x00" * 8
-        got = fields("A", 0x21, payload, level=0x0F)["phi"]
-        self.assertTrue(got.startswith("63281.25"), got)
+    def test_below_level_0x91_the_unit_is_1_8192_of_a_degree(self):
+        # `FUN_100043f0` multiplies by (pi/180)/8192 below the split, not by
+        # 2pi/8192: the old scale counts *degrees*, so a turn is 2 949 120 and the
+        # modern 1 440 000 is only 175.78 degrees on the old one.
+        def phi(raw: int) -> str:
+            payload = b"\x00" * 0x15 + raw.to_bytes(4, "big") + b"\x00" * 8
+            return fields("A", 0x21, payload, level=0x0F)["phi"]
+
+        self.assertTrue(phi(8192).startswith("1.00"), phi(8192))
+        self.assertTrue(phi(1440000).startswith("175.78"), phi(1440000))
 
     def test_a_short_cast_is_reported(self):
         out = one("A", 4, b"\x00" * 4)

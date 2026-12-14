@@ -6,6 +6,11 @@ build/
 dist/
 *.egg-info/
 
+# Rust. Cargo.lock is committed on purpose: this workspace ships binaries, so a
+# build should be reproducible rather than "latest compatible".
+/target
+**/*.rs.bk
+
 # Local render output
 out/
 
@@ -13,6 +18,17 @@ out/
 # See research/ghidra/README.md and research/samples/README.md for how to
 # regenerate or obtain them.
 research/ghidra/decompiled/
+# A Ghidra project is a directory of the plug-in's own bytes plus derived
+# analysis, so it is derived material too.  Recreate it with the two commands in
+# research/ghidra/README.md.
+research/ghidra/project/
+*.gpr
+*.rep
+*.lock
+*.lock~
+# ...but that `*.lock` is for Ghidra's scratch files, not Cargo's. This workspace
+# ships binaries, so the lock file is committed and builds stay reproducible.
+!Cargo.lock
 research/samples/*.eva
 !research/samples/difc-*.eva
 research/samples/incoming/

@@ -1,0 +1,38 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      # The real .eva files are third-party works and are not in this repository,
+      # so the corpus tests check the four committed synthetic files here and the
+      # rest wherever someone has rebuilt the corpus. See research/samples/README.md.
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      # The core has to build where there is no operating system.
+      - run: cargo build -p evan-format --target wasm32-unknown-unknown
+
+  oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # src/ is stdlib-only on purpose: it is the reference the Rust core is
+      # diffed against, and a reader has to be able to run it anywhere.
+      - run: python -m unittest discover -s tests
+      - run: python -m py_compile src/eva/*.py tools/*.py
+      - run: python tools/framing_golden.py --check
+        # Only meaningful with the corpus present; the synthetic files are enough
+        # to prove the goldens are reproducible.
