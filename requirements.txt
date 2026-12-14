@@ -1,0 +1,7 @@
+# The library in src/ and the corpus tools in tools/ use the standard library
+# only. These are needed by the handful of tools that inspect the DLL itself or
+# look at pixel data; every one of them fails with a clear message without them.
+pefile     # tools/pe_at.py - raw bytes and headers behind an address
+capstone   # disassembly where Ghidra's pseudocode runs out
+pillow     # tools/stamp_png.py - write a 'b' resource out as an image
+lz4        # one experimental 'b' payload was LZ4-framed, nothing more

@@ -1,0 +1,12 @@
+# The tools and documents are written with LF; keep the repository and the
+# working copy on the same bytes so the diff noise of a Windows checkout does not
+# hide a real change.
+* text=auto
+*.py text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+
+# Samples and DLL dumps are data, never to be line-ending-mangled.
+*.eva binary
+*.dll binary
+*.zip binary

@@ -1,0 +1,162 @@
+# Status
+
+Where this reconstruction of Sharp's EVA (Extended Vector Animation) stands,
+what it rests on, and what is still guesswork.
+
+## Verification
+
+| Check | Result |
+|---|---|
+| `python tools/dump.py --check research/samples/*.eva` | 14/14 files tokenize to `0xff` with `consumed == filesize` |
+| `python -m unittest discover -s tests` | 80 tests, all passing |
+| `python tools/decode_stats.py` | 8539 records decoded, 0 exceptions, 3432 objects / 4331 attributes / 340 state / 280 resources / 156 ignored |
+| `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
+
+The corpus is 14 files: 4 synthetic examples from the `difc` documentation,
+`M1O47NPI.eva` (the FlashPoint archive's `000.eva`, level 0x0101) and 9 files
+written by 9VAe (level 0x0110, two of them carrying 140 inline resources each).
+That is a thin sample for a format with this many optional records: absence of a
+tag here is not evidence a writer never emits it.
+
+## How the claims are graded
+
+Every statement in `docs/` carries one of three weights, and the wording says
+which:
+
+- **confirmed** — read out of the plug-in's own code, cited as
+  `functions/0x<addr>.c:<line>` against `research/ghidra/decompiled/`, which is a
+  Ghidra 12.2 export of `npeva32.dll` Ver. 2.81
+  (sha256 `9f654c49c15da36a33d007064af13aa851058d94ccb38a158442ad36dee0a4c7`).
+- **corroborated** — the binary and one of the two surviving external
+  descriptions agree. Those descriptions are archived under
+  `research/prior-art/`: `difc/struct.html` (a byte table written against
+  evaViewer / `acvi.dll` 1.7, sha256 `e163280402060f3c689d9695b135b062ec2a344644f8a4194bf74612c6d21089`)
+  and Danjiro Daiwa's 9VAe / 9svg article, which supplies tag *names*.
+- **inferred** — a reading of the pseudocode that no second source confirms.
+  `docs/records-objects.md` marks these individually, and its nine "open
+  questions" name what is unknown instead of papering over it.
+
+When the binary and an external description disagree, the binary wins and the
+disagreement is written down. A few are listed below.
+
+## Settled enough to build on
+
+- **Framing.** On disk a record is `[tag:u8][attr:u8][payload:LENGTH]`; the
+  complete `LENGTH` table, the `0x00` resynchronisation, the `0xff` terminator,
+  the embedded `ff ff 'N' 00 size:u32be` resource form and the `#` header are
+  byte-exact (`docs/format/framing.md`, verified by tests).
+- **The record dispatcher** `FUN_10006110`: every tag case, the six object lists
+  (`0xe8f` commands, `0xe93` text, `0xe9b` vectors, `0xea3` graphs, `0xea7`
+  casts, `0xeab` members), the format level at `0x16c` and the page duration at
+  `0x12a4`.
+- **Units.** Coordinates are big-endian signed 16-bit in sixteenths of a pixel,
+  clamped to ±32000; durations are centiseconds; angles are 1/4000 of a degree
+  above level 0x91 and 1/8192 of a turn below it.
+- **Colour and line style.** `'X'` writes 12 bytes = three RGBA colourRefs at
+  `struct+0x1a` for a shape and `struct+0x25` for text, where `struct` is the
+  object's block at `object+0x1a` (`FUN_100044d0`); the pen's alpha byte is the
+  GDI pen-style index. `'w'` writes `struct+2` (width), `'t'` writes `struct+4`
+  (the style bit byte), and below level 0x90 `'t'` re-packs its bits and forces
+  `0xe0`. The `difc` pen-style bands (0-25 solid, 26-76 dash, 77-127 dashdotdot,
+  128-178 dashdot, 179-229 dot, 230-255 null) match every `'X'` alpha byte in the
+  corpus.
+- **Copies.** `'F'`/`'U'` take their source index from a b16 in the payload,
+  `'s'`/`'u'` from the attribute byte; both then use the attribute again as the
+  1-based splice position. Because every new object is pushed at the head of its
+  type list, `difc`'s "the Mth from the end" and a walk from the head are the
+  same count.
+- **`'D'` commands.** The command byte is at `payload[10]`, the four preceding
+  b16s are a rectangle, and `attr-11` bytes of tail follow. Names, the level-0
+  remap table, the `0x0d`/`0x1b` "number then sticker name" tail grammar and the
+  centisecond clamp are all confirmed; see `docs/format/records.md`.
+- **`'J'` strings.** `payload[0]` is stored as a byte and `payload[1:]` interned
+  as Shift-JIS text; on an `'A'` cast that byte must be 0..2 and selects which of
+  its three strings to replace. An attribute below 2 clears the string.
+- **`'b'` is opaque.** A `'b'` payload is whatever the paired `'O'` record named:
+  PNGs, EVA files and the plug-in's own 31-byte-header / 4-bytes-per-pixel bitmaps
+  all occur. This build identifies them by magic number and does not decode
+  pixels.
+- **Motion.** Per frame, an object takes the keyframe pair it links to
+  (`object+0x08` forward, `object+0x0c` backward), interpolates the frame's objects
+  point by point, and remaps the fraction through the `'Q'` graph whose
+  `struct+0x05` equals the object's `'y'` number (`docs/draw-path.md`). Times inside
+  the plug-in are frame counts; centiseconds appear only in the `'P'` record's
+  duration, which is also the wrap period. The one-byte tags land on the object
+  header, not its data: `'y'` at `object+0x25`, `'z'` sets `object+0x24`, `'q'`
+  selects a graph and goes to `struct+0x31`, and `'i'` is copied into that graph's
+  `struct+0x04` by the graph's own builder. Style inheritance follows the objects
+  already on the page, so a page's first object inherits nothing.
+
+## Still open
+
+1. **Inline resources.** `python tools/blob_stats.py` classifies all 280 of them:
+   10 match `31 + width * height * 4` (the plug-in's own bitmap form), and the
+   other 270 begin with constant 4-byte groups such as `80 80 80 ff` - raw pixel
+   planes with no self-describing header. So a `'b'` payload is not one format but
+   several, the 31-byte reading only covers the 10, and nothing read so far fixes
+   red/green/blue order or what the planes mean. The model used here cannot look at
+   pictures, which is why `tools/stamp_ascii.py` prints numeric projections instead.
+2. **Time.** Settled since `docs/draw-path.md`: the clock is a frame counter, not
+   centiseconds; each object walks the keyframe pair at `object+0x08`/`+0x0c`
+   between the two frames that bracket the current one. Two mechanisms still need
+   a running process - the `SetTimer` interval that fixes frames per second, and
+   `FUN_1001e170`, whose two `GradientFill` forms cannot be told apart from
+   pseudocode.
+3. **`'A'`'s affine mapping.** The field layout and the three angles are
+   confirmed; the order in which they are applied comes from `difc` alone and has
+   never been checked against a rendered frame.
+4. **`'B'`'s attribute-4 form.** Two b16s that `difc` also leaves unnamed. The
+   brush form (`attr 5`) is named by both sources.
+5. **`'K'` on a text object.** The plug-in always reads four b16 pairs regardless
+   of the attribute and derives the last two points; the exact source registers
+   in `0x10006110.c:607-615` look like Ghidra register mixing, so a byte-exact
+   writer should treat this corner as unresolved.
+6. **Sound.** The MCI layer (`mciSendStringA`, commands `0x04`-`0x07`) is unmapped.
+7. **The timer.** Ghidra never recovered the containing function for the
+   `SetTimer` callback; the gap is `0x100228d2`-`0x10022970` and needs
+   disassembly rather than pseudocode.
+8. **Tags with no handler in this build.** `M` `W` `p` `l` `h` `{` `|` `}` are
+   named by 9VAe and skipped by the dispatcher; `g` (146 occurrences, always
+   followed by `'L'`) is skipped too. Their meaning is 9VAe's group number and is
+   not part of this plug-in's behaviour.
+
+## Recorded disagreements
+
+- `difc` documents `'H'` as 11 bytes; the corpus uses 13 and the plug-in reads 13,
+  with byte 11 overwriting the shape byte that byte 1 set.
+- `difc` documents `'R'`'s two index fields in the opposite order to the plug-in
+  for level ≥ 2; the plug-in's order is what the samples were written with.
+- `difc` prints `'H'`'s box-shadow value as 33, which is not a single bit. 0x20 is
+  the only reading consistent with the rest of that byte.
+- The 9VAe tag list is a *writer's* vocabulary and includes records this plug-in
+  ignores; it names `y`/`i` as time numbers where `difc` calls `i` the bevy.
+
+## What would settle the rest
+
+- **A live trace.** A 32-bit Windows guest, an NPAPI host that loads the plug-in,
+  and `x64dbg` (`C:\Program Files\x64dbg`) breaking on `CreatePen`, `GradientFill`
+  and `SetTimer`. This is the only way to close items 2, 3 and 6, and to confirm
+  the pen-style alpha byte really reaches `CreatePen` unchanged.
+- **A render-and-diff loop.** Compare a reference player's output against
+  `npeva32.dll` drawing into a GDI DC. Without it, motion correctness is untestable.
+- **More samples.** FlashPoint's catalogue lists 713 EVA entries but holds content
+  for one of them; the rest need `https://fpfss.flashpointarchive.org` mapped by
+  sha256 from `update_feed.txt`. Japanese hosts that served the original files are
+  unreachable from here, so rare tags and command codes stay unexercised.
+- **A disassembly pass** over the timer gap (item 7).
+
+## Reproducing the evidence
+
+```
+python tools/dump.py --decode research/samples/M1O47NPI.eva   # records with meaning
+python tools/tag_stats.py                                     # tag histogram
+python tools/verify_tags.py X t d O                           # numeric predictions
+python tools/decode_stats.py -v                               # decode coverage
+python -m unittest discover -s tests
+python tools/find_fn.py 10006110                              # offline index lookup
+python tools/callgraph.py 10006110                            # who calls what
+```
+
+The Ghidra export and the real `.eva` samples are deliberately not in git: the
+docs cite addresses and line numbers so anyone with the same DLL can regenerate
+them, and the samples are third-party works.

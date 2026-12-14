@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+build/
+dist/
+*.egg-info/
+
+# Local render output
+out/
+
+# Third-party binaries and their derived notes stay out of the repository.
+# See research/ghidra/README.md and research/samples/README.md for how to
+# regenerate or obtain them.
+research/ghidra/decompiled/
+research/samples/*.eva
+!research/samples/difc-*.eva
+research/samples/incoming/
+
+# The external format descriptions are other people's writing and code. They are
+# archived locally and cited by URL plus sha256 in research/prior-art/README.md,
+# which is what gets committed; regenerate them with
+#     python tools/eva_fetch.py --prior-art
+research/prior-art/*/*
+
