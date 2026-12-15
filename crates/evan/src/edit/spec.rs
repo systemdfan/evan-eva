@@ -55,6 +55,7 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use super::{Change, EditError};
+use crate::framing::{Record, Stream};
 
 /// One change, with its payload held rather than borrowed.
 ///
@@ -142,6 +143,22 @@ impl Op {
             Self::Remove { .. } => "remove",
         }
     }
+
+    /// The change that writes a record over the place it already occupies.
+    ///
+    /// Three fields copied out of one record, so the claim it makes is exactly the kernel's claim
+    /// about its own record layer: a record's tag, attribute and payload are the whole of it. That is
+    /// what makes this worth having as a function rather than as a loop at each call site - see
+    /// [`every_record`] for the claim that is tested with it.
+    #[must_use]
+    pub fn itself(record: &Record<'_>) -> Self {
+        Self::Replace {
+            offset: record.offset,
+            tag: record.tag,
+            attr: record.attr,
+            body: record.body.to_vec(),
+        }
+    }
 }
 
 /// Why a patch was not read.
@@ -197,6 +214,20 @@ pub enum SpecError {
         /// What was wrong with it: `odd` length, or not `hex`.
         why: &'static str,
     },
+    /// A line with a word more than its verb reads.
+    ///
+    /// A separate variant from [`SpecError::UnknownVerb`], because the two are fixed differently:
+    /// one says a verb was mis-spelled and the other says a field was left in the wrong line - and
+    /// the second is what a command line that spells one change out of switches produces, when
+    /// `--body` is given with `--remove`.
+    ExtraField {
+        /// The one-based line.
+        line: usize,
+        /// The verb that was read.
+        verb: &'static str,
+        /// The word it did not ask for.
+        word: String,
+    },
 }
 
 impl core::fmt::Display for SpecError {
@@ -221,6 +252,11 @@ impl core::fmt::Display for SpecError {
             SpecError::BadBody { line, text, why } => write!(
                 out,
                 "line {line}: a payload is hex digits in pairs, and {text} is {why}"
+            ),
+            SpecError::ExtraField { line, verb, word } => write!(
+                out,
+                "line {line}: {word} is a word too many: {verb} takes {}",
+                fields_of(verb)
             ),
         }
     }
@@ -288,6 +324,79 @@ pub fn parse(text: &str) -> Result<Vec<Op>, SpecError> {
 pub fn apply(data: &[u8], patch: &[Op]) -> Result<Vec<u8>, EditError> {
     let changes: Vec<Change<'_>> = patch.iter().map(Op::change).collect();
     super::apply(data, &changes)
+}
+
+/// Reads one change from the four separate fields a command line holds them in.
+///
+/// A file gives the grammar one line at a time and a terminal gives it switches, and the two arrive as
+/// different shapes rather than as two dialects: this assembles the line and hands it to [`parse`], so
+/// there is one parser in this repository and one set of refusals, and `--replace 0x10 --tag L --attr 4
+/// --body 014000f0` cannot mean something at a shell and something else in a patch file.
+///
+/// The optional fields are `None` when the switch was not typed, which is how a `remove` line that was
+/// given a `--body` is refused as the stray field it is instead of being quietly dropped.
+///
+/// ```
+/// use evan_format::edit::spec::{one, render, Op};
+///
+/// let change = one("insert-after", "0x0c", Some("'X'"), Some("11"), Some("0140")).expect("four fields");
+/// assert!(matches!(change, Op::InsertAfter { offset: 0x0c, .. }));
+/// assert_eq!(render(&[change]), "insert-after 0x0000000c 'X' 11 0140\n");
+/// ```
+///
+/// # Errors
+///
+/// The same refusals as [`parse`], each carrying line 1 because a switch is one line, and reported by
+/// the door with the switch that asked for it in front of the sentence.
+pub fn one(
+    verb: &'static str,
+    offset: &str,
+    tag: Option<&str>,
+    attr: Option<&str>,
+    body: Option<&str>,
+) -> Result<Op, SpecError> {
+    let mut line = format!("{verb} {offset}");
+    for field in [tag, attr, body].into_iter().flatten() {
+        let _ = write!(line, " {field}");
+    }
+    match parse(&line)?.as_slice() {
+        [one] => Ok(one.clone()),
+        // [`parse`] refuses an empty patch and reads one change per line, so a line can only produce
+        // one; the arm exists because matching a slice is not a proof of its length to the compiler.
+        many => Err(SpecError::ExtraField {
+            line: 1,
+            verb,
+            word: format!("{} changes in one line", many.len()),
+        }),
+    }
+}
+
+/// The patch that says every record in a file is itself: one `replace` per record, each with that
+/// record's own tag, attribute and payload.
+///
+/// It is here rather than in the verb that runs it because the claim it tests is this crate's, and
+/// the same list is what `crates/evan/tests/edit.rs` sweeps over all fourteen samples: that a
+/// record's three parts are the whole of it, and that writing them back where they were leaves a
+/// file byte for byte as it was. A file that does not come back under this patch is a file whose
+/// framing this build cannot be trusted with, and [`crate::write::encode_stream`]'s round-trip
+/// would say so too - but only for the whole file at once, where this says *which record*.
+///
+/// ```
+/// use evan_format::edit::spec::{every_record, parse, render};
+/// use evan_format::parse as read;
+///
+/// let data = b"#\x0aEVA-Sharp V\x02\x01\x10I\x04\x01\x40\x00\xf0\xff\xff";
+/// let stream = read(data).expect("a file with two records");
+/// let patch = every_record(&stream);
+/// assert_eq!(patch.len(), 2);
+/// // The same text the sweep's report prints, and it reads back as itself.
+/// let written = render(&patch);
+/// assert_eq!(written, "replace 0x0000000c 'V' 2 0110\nreplace 0x00000010 'I' 4 014000f0\n");
+/// assert_eq!(parse(&written).expect("the report reads back"), patch);
+/// ```
+#[must_use]
+pub fn every_record(stream: &Stream<'_>) -> Vec<Op> {
+    stream.records().iter().map(Op::itself).collect()
 }
 
 /// The canonical text of a patch, one change to a line.
@@ -479,10 +588,23 @@ fn nothing_left(
     verb: &'static str,
 ) -> Result<(), SpecError> {
     match words.next() {
-        Some(extra) => Err(SpecError::UnknownVerb {
+        Some(extra) => Err(SpecError::ExtraField {
             line,
-            word: format!("{verb} takes four fields, and there is a {extra}"),
+            verb,
+            word: extra.to_string(),
         }),
         None => Ok(()),
+    }
+}
+
+/// What a verb reads, in the words a refusal is written in.
+///
+/// Spelled per verb rather than once for all three, because `remove` takes one field and the other
+/// two take four, and a message that said "four" about a `remove` line would send a person to look
+/// for the two fields they never left out.
+fn fields_of(verb: &'static str) -> &'static str {
+    match verb {
+        "remove" => "an offset",
+        _ => "an offset, a tag, an attribute and a payload",
     }
 }

@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 evan authors
-//! The five verbs: read a file, ask the two libraries, hand back a string.
+//! The six verbs: read a file, ask the two libraries, hand back a string.
 //!
 //! Nothing here formats anything. Every report comes from [`evan_view`], which the wasm host,
 //! the tests and a program embedding this crate all call the same way; all this module adds is
 //! which report, at which moment, and where it goes.
+//!
+//! `edit` is the one verb that hands back bytes as well, and it hands them to the file `--output`
+//! named before it returns, so that the report it gives back can say truthfully what happened to
+//! them. No other verb writes a file: the five that only read hand their report to
+//! [`crate::write_out`], and this one has already written where it was told to.
 //!
 //! Every verb that folds a scene says how it read the file - the driver mode, and whether
 //! there was a container - because those two arguments change what a file holds
@@ -14,10 +19,12 @@
 
 use std::fmt::Write as _;
 
+use evan_format::edit::spec;
 use evan_format::plan::{plan_at, plan_with, Timeline};
+use evan_view::edit::Written;
 use evan_view::{json, text};
 
-use crate::args::{self, Command, Form};
+use crate::args::{self, Command, Form, Patch};
 use crate::check::Check;
 
 /// Why a verb did not produce a report.
@@ -29,7 +36,16 @@ pub enum Refusal {
     /// The command line asked for a moment the file does not have - a wrong command rather
     /// than a bad file, so it shares an exit code with a typo.
     PastEnd(String),
-    /// A report that ran, finished, and is not clean. Only [`check`] reaches it, and the
+    /// A patch that did not become a file, in either of the two ways: the words were not a patch,
+    /// or the change cannot mean anything at that offset. The sentence is the kernel's own -
+    /// [`evan_format::edit::spec::SpecError`] and [`evan_format::edit::EditError`] each write one,
+    /// and this arm adds nothing - because a person who wrote a patch needs to know which line of
+    /// it was refused, not that a program disliked it.
+    ///
+    /// It shares an exit code with [`Refusal::PastEnd`] for the same reason those two words are one
+    /// class: the file is fine, what was asked of it was not.
+    BadPatch(String),
+    /// A report that ran, finished, and is not clean. [`check`] and [`edit`] reach it, and the
     /// string is the report itself: a person wants to read the findings, not be told there
     /// were some.
     Found(String),
@@ -49,6 +65,7 @@ pub fn run(command: &Command) -> Result<String, Refusal> {
         Command::Dump(one) => dump(one),
         Command::Check(one) => check(one),
         Command::Frame(one) => frame(one),
+        Command::Edit(one) => edit(one),
     }
 }
 
@@ -149,6 +166,139 @@ pub fn check(one: &args::Report) -> Result<String, Refusal> {
     } else {
         Err(Refusal::Found(report))
     }
+}
+
+/// One patch, applied, and written where it was asked to be written.
+///
+/// The only verb that hands back bytes, and the only one that writes its `--output` itself instead
+/// of leaving it to `write_out` in `lib.rs`: the report has a line saying what happened to those
+/// bytes, and a report written before the write was attempted would have to guess at it.
+///
+/// The two ways a patch is refused - a line that is not a line, and a change that cannot mean
+/// anything at this offset - come back as [`Refusal::BadPatch`] carrying the kernel's own sentence.
+/// Nothing here re-words them: [`evan_view::edit::Refused`] says why, and a person holding the patch
+/// needs the line and the offset more than they need a friendlier tone.
+pub fn edit(one: &args::Edit) -> Result<String, Refusal> {
+    let policy: evan_format::Policy = one.policy.into();
+    let name = one.path.display().to_string();
+    let data = crate::read(&one.path).map_err(Refusal::from)?;
+    let stream = evan_format::parse(&data).map_err(|cause| {
+        Refusal::from(crate::Failure::Format {
+            path: one.path.clone(),
+            cause,
+        })
+    })?;
+    let made = match &one.patch {
+        // The switches are one change: `spec::one` joins them into a line of the grammar, so the
+        // words `--replace 0x10 --tag L --attr 4 --payload 014000f0` cannot mean one thing here and
+        // another in a patch file.
+        Patch::One {
+            verb,
+            offset,
+            tag,
+            attr,
+            payload,
+        } => {
+            let change = spec::one(
+                verb,
+                offset,
+                tag.as_deref(),
+                attr.as_deref(),
+                payload.as_deref(),
+            )
+            .map_err(|why| Refusal::BadPatch(why.to_string()))?;
+            evan_view::edit::changes(
+                &name,
+                policy,
+                &stream,
+                crate::DEFAULT_LEVEL,
+                &data,
+                &[change],
+            )
+        }
+        Patch::File(source) => {
+            let text = crate::read_text(source).map_err(Refusal::from)?;
+            evan_view::edit::patch(&name, policy, &stream, crate::DEFAULT_LEVEL, &data, &text)
+        }
+        Patch::Stdin => {
+            let text = crate::read_stdin().map_err(Refusal::from)?;
+            evan_view::edit::patch(&name, policy, &stream, crate::DEFAULT_LEVEL, &data, &text)
+        }
+        Patch::SelfTest => {
+            evan_view::edit::self_test(&name, policy, &stream, crate::DEFAULT_LEVEL, &data)
+        }
+    }
+    .map_err(|why| Refusal::BadPatch(why.to_string()))?;
+    let mut problems = made.problems();
+    let mut notes = made.notes();
+    if one.report {
+        // `check`'s own two lists, added to the edit's: a finding about the file a patch made is the
+        // same kind of finding, in the same words, whichever verb printed it.
+        let (claims, caveats) = checked(&name, one.policy, &made.patched);
+        problems.extend(claims);
+        notes.extend(caveats);
+    }
+    let written = match &one.output {
+        Some(path) => {
+            let bytes = crate::write_bytes(path, &made.patched).map_err(Refusal::from)?;
+            Written::To {
+                target: path.display().to_string(),
+                bytes,
+            }
+        }
+        None => Written::Nothing {
+            ask: "--output FILE writes the patched file",
+        },
+    };
+    let report = if one.json {
+        format!("{}\n", made.json(&problems, &notes, &written))
+    } else {
+        made.text(&problems, &notes, &written)
+    };
+    if problems.is_empty() {
+        Ok(report)
+    } else {
+        Err(Refusal::Found(report))
+    }
+}
+
+/// [`Check`]'s claims about the file an edit wrote, as the two lists the edit report already has.
+///
+/// The lines are the ones `evan check` prints, which is the whole point of the switch: the questions
+/// worth asking after a patch are the same ones worth asking before one, and a second, gentler set
+/// written for an editor would be a second answer. A result that does not walk at all is reported
+/// here too, in a line that says the questions could not be asked, because a `--report` that printed
+/// nothing about a file that cannot be read would look like a clean bill of health.
+fn checked(name: &str, policy: args::Policy, patched: &[u8]) -> (Vec<String>, Vec<String>) {
+    let Ok(stream) = evan_format::parse(patched) else {
+        return (
+            vec![
+                "the patched file is not a stream this reader can walk, so none of `check`'s \
+                 claims about it could be tested"
+                    .to_string(),
+            ],
+            Vec::new(),
+        );
+    };
+    let mut builder = evan_format::Builder::new(
+        stream.level().unwrap_or(crate::DEFAULT_LEVEL),
+        policy.into(),
+    );
+    for record in stream.records() {
+        builder.push(record);
+    }
+    let scene = builder.finish();
+    let timeline = Timeline::new(&scene);
+    let checked = Check::of(
+        name,
+        policy.into(),
+        patched,
+        &stream,
+        &scene,
+        timeline.frames.len(),
+        timeline.total_cs,
+    );
+    (checked.problems(), checked.notes())
 }
 
 /// One moment, as a report, a document, or a drawing.

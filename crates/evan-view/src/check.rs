@@ -533,7 +533,12 @@ impl Check {
 /// at the terminator the two lengths are equal by construction, and on a walk that did not, the
 /// extra bytes are the terminator this reader insists on writing - and `Check::problems` says that
 /// in the sentence about there being no terminator at all.
-fn first_difference(read: &[u8], wrote: &[u8]) -> Option<Difference> {
+///
+/// Shared with [`crate::edit`] because `evan edit --self-test` asks the same question of a patched
+/// file - do the bytes come back as they went in - and two implementations of "as they went in" is
+/// two answers, which is the mistake [`crate::check`] was moved for. A caller whose two inputs can
+/// differ in length has to count that itself: this function only ever reports a byte that disagrees.
+pub(crate) fn first_difference(read: &[u8], wrote: &[u8]) -> Option<Difference> {
     let shared = read.len().min(wrote.len());
     if let Some(offset) = (0..shared).find(|offset| read[*offset] != wrote[*offset]) {
         return Some(Difference {

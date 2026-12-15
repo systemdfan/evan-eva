@@ -4,8 +4,8 @@
 //!
 //! There is no argument-parser dependency here on purpose: what this crate is worth next to
 //! a fifteen-year-old format is that it builds wherever a Rust compiler builds, and a parser
-//! would also have decided the shape of the interface for me. The shape I want is five verbs
-//! and a dozen switches, which is one file.
+//! would also have decided the shape of the interface for me. The shape I want is six verbs
+//! and a couple of dozen switches, which is one file.
 //!
 //! Nothing here opens a file: [`parse`] turns words into a [`Command`] and [`crate::run`]
 //! decides what that means. A bad command line comes back as [`Parsed::Bad`] carrying the one
@@ -17,12 +17,12 @@ use std::path::PathBuf;
 
 use evan_view::svg::Svg;
 
-/// Every command line, in the three shapes the output actually comes in.
+/// Every command line, in the four shapes the output actually comes in.
 ///
-/// Five verbs but three shapes: `--json` and `--output` belong to a report, `--body` to a
-/// dump, and the drawing switches to a frame. Spelling each verb its own variant with the
-/// same four fields five times would only mean that a new switch has five places to be
-/// forgotten.
+/// Six verbs but four shapes: `--json` and `--output` belong to a report, `--body` to a dump, the
+/// drawing switches to a frame, and the change switches to an edit. Spelling each verb its own
+/// variant with the same four fields six times would only mean that a new switch has six places
+/// to be forgotten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// `evan info`: what this build makes of the file.
@@ -35,6 +35,8 @@ pub enum Command {
     Check(Report),
     /// `evan frame`: one moment, as a report, a document, or a drawing.
     Frame(Frame),
+    /// `evan edit`: one patch, applied, and written out.
+    Edit(Edit),
 }
 
 /// A file, read one way, written somewhere.
@@ -96,16 +98,23 @@ impl Command {
             Self::Info(one) | Self::Pages(one) | Self::Check(one) => &one.path,
             Self::Dump(one) => &one.path,
             Self::Frame(one) => &one.path,
+            Self::Edit(one) => &one.path,
         }
     }
 
     /// The file to write, or standard output.
+    ///
+    /// For `edit` this is the patched *file* and not the report, which is the one place the switch
+    /// means something different than it does on the other five: a person who typed `-o fixed.eva`
+    /// next to a patch wants a file the plug-in can open, and a report they can read about it on the
+    /// terminal beside it.
     #[must_use]
     pub fn output(&self) -> Option<&std::path::Path> {
         match self {
             Self::Info(one) | Self::Pages(one) | Self::Check(one) => one.output.as_deref(),
             Self::Dump(one) => one.output.as_deref(),
             Self::Frame(one) => one.output.as_deref(),
+            Self::Edit(one) => one.output.as_deref(),
         }
     }
 
@@ -116,8 +125,60 @@ impl Command {
             Self::Info(one) | Self::Pages(one) | Self::Check(one) => one.policy,
             Self::Dump(one) => one.policy,
             Self::Frame(one) => one.policy,
+            Self::Edit(one) => one.policy,
         }
     }
+}
+
+/// One patch, and where its two halves came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// The file to read.
+    pub path: PathBuf,
+    /// Emit the JSON document instead of the report. Never the bytes: the bytes are what `--output`
+    /// is for, and a document that was also a file would be two ways to be unclear about which of
+    /// the two a person asked for.
+    pub json: bool,
+    /// Where to write the patched file.
+    pub output: Option<PathBuf>,
+    /// The change to make.
+    pub patch: Patch,
+    /// Whether to run `check`'s claims over the result as well as over the file that went in.
+    pub report: bool,
+    /// How the file is read, which a report states even though a splice does not depend on it.
+    pub policy: Policy,
+}
+
+/// The change, in whichever of the three shapes a person had it in.
+///
+/// The three are not three dialects: [`evan_format::edit::spec`] reads all of them, and the one-shot
+/// switches are joined into a line of the same grammar before anything else is asked. That is the
+/// whole reason `evan edit` and a patch file cannot disagree about what the same words mean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Patch {
+    /// One change, spelled out of switches. `verb` is the switch that was typed, and the three
+    /// `Option`s are `None` when their switch was not - which is how a `--payload` given with
+    /// `--remove` reaches the parser as the stray field it is rather than being dropped here.
+    One {
+        /// `remove`, `replace` or `insert-after`, whichever was typed.
+        verb: &'static str,
+        /// The offset, in whatever spelling was typed: `0x`-hex or decimal.
+        offset: String,
+        /// The tag: `'L'`, `L`, or `0x4c`.
+        tag: Option<String>,
+        /// The attribute byte, in the same two spellings.
+        attr: Option<String>,
+        /// The payload, as hex pairs, or `-` for none.
+        payload: Option<String>,
+    },
+    /// A file of lines, as `--patch FILE` named it.
+    File(PathBuf),
+    /// Standard input, which is what `--patch -` asks for. Spelled as its own arm because a file
+    /// literally called `-` is a thing a person can have in a directory, and a program that read it
+    /// by accident would be patching a file nobody meant.
+    Stdin,
+    /// Every record in the file, written over itself. `--self-test`.
+    SelfTest,
 }
 
 /// Which of the three renderings of the same facts to produce.
@@ -191,10 +252,11 @@ pub enum Parsed {
 /// Every switch, and the verbs it is worth anything on.
 ///
 /// One table, because the mistake it prevents is the same everywhere: a switch accepted on a
-/// verb that would quietly ignore it. The two reading switches are last and list all five
-/// verbs, because they change how the file is read and so mean the same to every one of them.
+/// verb that would quietly ignore it. The last three switches are the ones every verb reads - where
+/// the bytes go, and how the file is read - and they spell all six verbs out rather than grow a case
+/// of their own for "all of them".
 const SWITCHES: &[(&str, &[&str])] = &[
-    ("json", &["info", "dump", "check", "frame"]),
+    ("json", &["info", "dump", "check", "frame", "edit"]),
     ("svg", &["frame"]),
     ("body", &["dump"]),
     ("at", &["frame"]),
@@ -204,9 +266,27 @@ const SWITCHES: &[(&str, &[&str])] = &[
     ("bounds", &["frame"]),
     ("alpha", &["frame"]),
     ("named-only", &["frame"]),
-    ("output", &["info", "pages", "dump", "check", "frame"]),
-    ("driver-mode", &["info", "pages", "dump", "check", "frame"]),
-    ("no-container", &["info", "pages", "dump", "check", "frame"]),
+    ("remove", &["edit"]),
+    ("replace", &["edit"]),
+    ("insert-after", &["edit"]),
+    ("tag", &["edit"]),
+    ("attr", &["edit"]),
+    ("payload", &["edit"]),
+    ("patch", &["edit"]),
+    ("self-test", &["edit"]),
+    ("report", &["edit"]),
+    (
+        "output",
+        &["info", "pages", "dump", "check", "frame", "edit"],
+    ),
+    (
+        "driver-mode",
+        &["info", "pages", "dump", "check", "frame", "edit"],
+    ),
+    (
+        "no-container",
+        &["info", "pages", "dump", "check", "frame", "edit"],
+    ),
 ];
 
 /// Which verbs a switch means anything to, or `None` for a name the table does not have.
@@ -228,11 +308,11 @@ pub fn switches() -> &'static [(&'static str, &'static [&'static str])] {
     SWITCHES
 }
 
-/// The five verbs, in the order the usage page lists them.
+/// The six verbs, in the order the usage page lists them.
 ///
 /// Public for the same reason as [`switches`]: a switch that says it belongs to a verb that
 /// does not exist is the same kind of lie.
-pub const VERBS: &[&str] = &["info", "pages", "dump", "check", "frame"];
+pub const VERBS: &[&str] = &["info", "pages", "dump", "check", "frame", "edit"];
 
 /// The usage page.
 ///
@@ -255,24 +335,46 @@ COMMANDS:
     dump      one line per record, in file order
     check     test what this build claims: framing, and a byte-exact rewrite
     frame     one moment, as a report, a JSON document, or an SVG drawing
+    edit      apply a patch to the file's records, and say what came out
 
 OPTIONS:
-    --json              emit JSON instead of the report   (info, dump, check, frame)
+    --json              emit JSON instead of the report   (info, dump, check, frame, edit)
     --svg               emit a drawing instead of the report   (frame)
     --body              print what the decoder holds for each payload   (dump)
     --at CS             the moment to show, in centiseconds   (frame)
     --frame N           the frame to show, by number   (frame)
     --offset CS         how far into a numbered frame, default 0   (frame)
-    --output FILE       write there, not to standard output; -o   (all five commands)
     --points            mark every blended vertex   (frame, with --svg)
     --bounds            draw each item's box instead of its shape   (frame, with --svg)
     --alpha             apply the fourth colour byte as opacity   (frame, with --svg)
     --named-only        draw only the frame's own page's objects   (frame, with --svg)
-    --driver-mode N     the dispatcher's seventh argument, default 0   (all five commands)
-    --no-container      read as a caller with nothing to attach objects to   (all five commands)
+    --remove OFFSET     take out the record that starts at an offset   (edit)
+    --replace OFFSET    write a record over the one at an offset   (edit)
+    --insert-after OFFSET  put a new record after the one at an offset   (edit)
+    --tag TAG           the tag of the record to write, as L, 'L' or 0x4c   (edit)
+    --attr N            the attribute byte of the record to write   (edit)
+    --payload HEX       its payload, in hex pairs, or - for none   (edit)
+    --patch FILE        read the changes from a file, or - for standard input   (edit)
+    --self-test         write every record over itself, and see whether the file comes back   (edit)
+    --report            test what this build claims about the patched file as well   (edit)
+    --output FILE       write there, not to standard output; -o   (all six commands)
+    --driver-mode N     the dispatcher's seventh argument, default 0   (all six commands)
+    --no-container      read as a caller with nothing to attach objects to   (all six commands)
 
     --help, -h          this page
     --version, -V       the version
+
+PATCHES:
+    A change is one line of three: `remove 0x20`, `replace 0x2c 'L' 4 014000f0`, or
+    `insert-after 0x2c 'L' 4 014000f0`. An offset and an attribute may be `0x`-hex or decimal; a
+    payload is hex digits in pairs, or `-` when the record has none; a line that begins with `#`
+    is a comment. The order the lines come in carries no meaning, because every one of them is
+    read against the offsets the file already has and not against the offsets a line before it
+    gave it.
+
+    `evan edit FILE --remove 0x20 -o fixed.eva` and a file saying `remove 0x20` are the same
+    change: the switches are joined into one line of this grammar, so nothing is parsed twice.
+    `--payload`, and not `--body`, because `--body` already means something else on `dump`.
 
 TIME:
     Every duration is centiseconds, because that is the unit a 'P' record stores. A file never
@@ -290,9 +392,18 @@ WHAT IS NOT HERE:
 
 EXIT CODES:
     0  the command ran
-    1  check found a claim about this build's own reading that did not hold
-    2  the command line, or a moment past the end of the show
-    3  the file could not be read, or is not EVA
+    1  check, or edit --self-test --report, found a claim about this build's own reading that did
+       not hold
+    2  the command line, a moment past the end of the show, or a patch this file will not take
+    3  the file, or the patch file, could not be read, or is not EVA
+
+WHAT AN EDIT DOES NOT DO:
+    It splices records and rewrites nothing else. A file whose records count objects by their
+    position in a list - the five that copy one - keeps counting what it counted, so adding a
+    record upstream of one of them makes its number mean the next object along; the report says
+    how many are downstream rather than letting it pass. A record added this way is not numbered
+    into the source offsets an earlier record holds, and `undo` of an edit is a second patch and
+    not a rewind: see docs/format/editing.md.
 ";
 
 /// The version line.
@@ -327,7 +438,7 @@ pub fn parse(args: &[&str]) -> Parsed {
                     None => return Parsed::Bad(format!("--{name} needs a value")),
                 },
             };
-            if let Err(why) = state.number(name, &text) {
+            if let Err(why) = state.value(name, &text) {
                 return Parsed::Bad(why);
             }
             state.given.push(name);
@@ -351,6 +462,8 @@ pub fn parse(args: &[&str]) -> Parsed {
             "--json" => state.json = true,
             "--svg" => state.drawing = true,
             "--body" => state.body = true,
+            "--self-test" => state.self_test = true,
+            "--report" => state.report = true,
             "--points" => state.svg.show_points = true,
             "--bounds" => state.svg.show_bounds = true,
             "--alpha" => state.svg.use_alpha = true,
@@ -400,11 +513,22 @@ fn split_value(argument: &str) -> Option<(&'static str, Option<&str>)> {
         "--frame" => Some(("frame", inline)),
         "--offset" => Some(("offset", inline)),
         "--driver-mode" => Some(("driver-mode", inline)),
+        "--remove" => Some(("remove", inline)),
+        "--replace" => Some(("replace", inline)),
+        "--insert-after" => Some(("insert-after", inline)),
+        "--tag" => Some(("tag", inline)),
+        "--attr" => Some(("attr", inline)),
+        "--payload" => Some(("payload", inline)),
+        "--patch" => Some(("patch", inline)),
         _ => None,
     }
 }
 
 /// The middle state of [`parse`]: switches collected, the verb not yet asked for its file.
+// One bool per switch that changes what a run does on its own, because a switch that is legal by
+// itself does not want an enum with a variant per combination - and the refusals want to be able to
+// name the two switches that clashed, which a merged field could not do.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Default)]
 struct State {
     /// The one positional argument.
@@ -418,13 +542,163 @@ struct State {
     output: Option<PathBuf>,
     svg: Svg,
     policy: Policy,
+    /// Which of the three change switches was typed, and the offset it was given. `--remove 0x20`
+    /// and `--replace 0x20` are the same shape - a verb and an offset - so one field holds either,
+    /// and a command line with both is refused rather than decided.
+    change: Option<Change>,
+    /// The three fields a change other than a removal needs, as the words that typed them: the
+    /// parser that reads them belongs to the format, and this file does not get a second one.
+    tag: Option<String>,
+    attr: Option<String>,
+    payload: Option<String>,
+    /// What `--patch` named: a file, or `-` for standard input.
+    patch: Option<String>,
+    self_test: bool,
+    report: bool,
     /// Every switch the person actually typed, so that a switch in the wrong place can name
     /// the verb it belongs to. A `bool` cannot tell "not given" from "given as false", and
     /// that difference is the whole error message.
     given: Vec<&'static str>,
 }
 
+/// One of `--remove`, `--replace` or `--insert-after`, with the offset it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Change {
+    /// The switch's own name, which is the verb the patch grammar reads.
+    verb: &'static str,
+    /// The offset, exactly as typed.
+    offset: String,
+}
+
 impl State {
+    /// Stores one switch that takes a value, in the type its name implies.
+    ///
+    /// The four that name a number are read here, because a moment and a driver mode are this
+    /// program's own business. The seven that name a change are kept exactly as typed: an offset in
+    /// a patch means what [`evan_format::edit::spec`] says it means, and a second reader of `0x20`
+    /// in this file would be a second answer to the same question.
+    fn value(&mut self, name: &'static str, text: &str) -> Result<(), String> {
+        match name {
+            "at" | "offset" | "frame" | "driver-mode" => return self.number(name, text),
+            "remove" | "replace" | "insert-after" => return self.change(name, text),
+            "tag" => self.tag = Some(text.to_string()),
+            "attr" => self.attr = Some(text.to_string()),
+            "payload" => self.payload = Some(text.to_string()),
+            "patch" => self.patch = Some(text.to_string()),
+            other => return Err(format!("--{other} takes no value")),
+        }
+        Ok(())
+    }
+
+    /// Records which of the three change switches was typed.
+    ///
+    /// Two of them is a refused command line and not a patch with two changes, because a person who
+    /// typed `--remove 0x10 --replace 0x20` meant one of the two and cannot tell from the report
+    /// which one this program guessed. Two changes are a `--patch` file.
+    fn change(&mut self, verb: &'static str, text: &str) -> Result<(), String> {
+        if let Some(other) = &self.change {
+            return Err(format!(
+                "--{verb} after --{}: a command line makes one change, and a --patch FILE makes \
+                 as many as you like",
+                other.verb
+            ));
+        }
+        self.change = Some(Change {
+            verb,
+            offset: text.to_string(),
+        });
+        Ok(())
+    }
+
+    /// Asks the four ways of naming a change which one was meant.
+    ///
+    /// Named rather than `patch`, which is also the field `--patch` filled: the field is one of the
+    /// four answers and this decides between all of them.
+    ///
+    /// They are refused against each other here, and not remembered and quietly ranked, for the same
+    /// reason a switch on the wrong verb is refused: the report of a run that guessed looks exactly
+    /// like the report of the run that was asked for.
+    fn asked_for(&self) -> Result<Patch, String> {
+        let fields = self.given_fields();
+        if self.self_test {
+            if self.change.is_some() || self.patch.is_some() {
+                return Err(
+                    "--self-test writes every record over itself: give it alone, or name the \
+                     change you meant"
+                        .to_string(),
+                );
+            }
+            if !fields.is_empty() {
+                return Err(format!(
+                    "--self-test writes every record over itself, so {} has nothing to say here",
+                    fields.join(", ")
+                ));
+            }
+            if self.output.is_some() {
+                return Err(
+                    "--self-test reads the file you gave it and writes nothing: it is the claim \
+                     that the file comes back, not a way to rewrite it"
+                        .to_string(),
+                );
+            }
+            return Ok(Patch::SelfTest);
+        }
+        if let Some(source) = &self.patch {
+            if let Some(one) = &self.change {
+                return Err(format!(
+                    "--patch reads a change from a file, and --{} writes one on the command \
+                     line: a command line is one patch",
+                    one.verb
+                ));
+            }
+            if !fields.is_empty() {
+                return Err(format!(
+                    "--patch FILE and {} are two ways to say one change: give the file, or give \
+                     the change",
+                    fields.join(", ")
+                ));
+            }
+            return Ok(if source == "-" {
+                Patch::Stdin
+            } else {
+                Patch::File(PathBuf::from(source))
+            });
+        }
+        match &self.change {
+            Some(one) => Ok(Patch::One {
+                verb: one.verb,
+                offset: one.offset.clone(),
+                tag: self.tag.clone(),
+                attr: self.attr.clone(),
+                payload: self.payload.clone(),
+            }),
+            None => Err(
+                "no change: evan edit takes --remove, --replace or --insert-after with an \
+                 offset, or --patch FILE, or --self-test"
+                    .to_string(),
+            ),
+        }
+    }
+
+    /// The change fields that carry a value, in the order a message should list them.
+    ///
+    /// Carrying a value is the same as being typed, because the parser refuses `--tag` with nothing
+    /// after it before this is ever asked; it is the fill and not the typing that the refusals about
+    /// a command line want to name.
+    fn given_fields(&self) -> Vec<&'static str> {
+        let mut names = Vec::new();
+        if self.tag.is_some() {
+            names.push("--tag");
+        }
+        if self.attr.is_some() {
+            names.push("--attr");
+        }
+        if self.payload.is_some() {
+            names.push("--payload");
+        }
+        names
+    }
+
     /// Stores one of the four numeric switches, with the type its name implies.
     fn number(&mut self, name: &str, text: &str) -> Result<(), String> {
         match name {
@@ -501,6 +775,18 @@ impl State {
                     .to_string(),
             );
         }
+        // The four ways of naming a change are asked for here, while every field is still in place:
+        // which one was typed is a question about the whole command line, and the answer is wanted
+        // before the file is moved out of `self`. A command line that names no change is refused
+        // before it is refused for having no file, because the change is the half a person is more
+        // likely to have mistyped.
+        let asking = match verb {
+            "edit" => match self.asked_for() {
+                Ok(patch) => Some(patch),
+                Err(why) => return Parsed::Bad(why),
+            },
+            _ => None,
+        };
         let Some(path) = self.path else {
             return Parsed::Bad(format!("no file named: evan {verb} [OPTIONS] FILE"));
         };
@@ -549,8 +835,18 @@ impl State {
                 policy,
                 output,
             })),
+            "edit" => Ok(Command::Edit(Edit {
+                path,
+                json: self.json,
+                output,
+                // Unwrapped where it was asked for: by here, `verb` being `edit` means the answer
+                // was either a patch or a refusal that already went back.
+                patch: asking.expect("asked for above, for this verb only"),
+                report: self.report,
+                policy,
+            })),
             other => Err(format!(
-                "unknown command {other}; --help lists the five this program has"
+                "unknown command {other}; --help lists the six this program has"
             )),
         };
         match built {

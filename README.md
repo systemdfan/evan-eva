@@ -74,9 +74,10 @@ python tools/dump.py --check research/samples/*.eva     # tokenize every sample
 python tools/framing_golden.py --check                  # goldens still match the oracle
 ```
 
-The command line has five verbs - `info`, `pages`, `dump`, `check`, `frame` - and `frame` draws an
-SVG. What a file asks for that this build cannot yet do goes under `notes` and does not change the
-exit status; see `crates/evan-cli/README.md`.
+The command line has six verbs - `info`, `pages`, `dump`, `check`, `frame` and `edit` - where `frame`
+draws an SVG and `edit` writes a patched file; the other four only read. What a file asks for that
+this build cannot yet do goes under `notes` and does not change the exit status; see
+`crates/evan-cli/README.md`.
 
 Python under `src/` is stdlib-only on 3.9+; the `tools/` that inspect the DLL need
 `pefile`, the ones that look at images need `pillow` (`pip install -r
@@ -133,6 +134,13 @@ and the corpus has no reference renders. What is checkable without them:
   byte, then removes and then re-inserts each of them and demands the framing rule
   hold every time. A record layer that only ever reads itself cannot fail that test;
   an editor can.
+* **One patch, two front doors.** A terminal and a page that produced two files from one
+  command line would leave whoever wrote the patch deciding which one to believe, so
+  `evan-wasm/tests/abi.rs` runs the same change through `evan_cli::run` and through the
+  module's own entry point and compares the bytes, and `smoke.mjs` compares what a real
+  module hands back with a file the script cut out of the sample itself using only the
+  offsets that module's own `dump` printed - so the check does not borrow the answer it
+  is checking.
 * **Differential test against Python.** `src/eva/reader.py` stays the oracle;
   `tools/framing_golden.py` writes its fingerprints to
   `crates/evan/tests/golden/framing.tsv` and `tests/corpus.rs` compares. Two

@@ -309,6 +309,23 @@ impl From<Error> for EditError {
     }
 }
 
+/// Whether a record with this tag names its source by 1-based position in a type list.
+///
+/// The five are the copy records. `'F'` takes the position from its payload and `'s'` from its
+/// attribute (`functions/0x10006110.c:343-358`, `:987-1001`), `'U'` and `'u'` do the same for text
+/// objects (`:847-862`, `:1036-1049`), and `'R'` is the translated copy, whose two index slots
+/// change which one is the position across the `0x010f` level line (`:773-790`). A position is a
+/// *count* of the objects of that kind that came before (`functions/0x10004020.c:26-38`), so an
+/// insertion that creates an object upstream of one of these makes the number it holds mean a
+/// different object.
+///
+/// That is why this module splices and does not renumber, and why a report counts how many of them
+/// sit downstream of a patch's insertion instead of letting the question go unasked.
+#[must_use]
+pub const fn copies_by_position(tag: u8) -> bool {
+    matches!(tag, b'F' | b's' | b'U' | b'u' | b'R')
+}
+
 /// The record the walk reached at `offset`, if it reached one.
 ///
 /// Exposed for the caller that wants to say what a change will overwrite before making it - which

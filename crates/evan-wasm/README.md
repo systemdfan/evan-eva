@@ -12,7 +12,7 @@ independent implementation and is not affiliated with or endorsed with Sharp.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
-# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 183281 bytes
+# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 229905 bytes
 ```
 
 A whole host in fifteen lines, run against a real build of the module:
@@ -78,18 +78,45 @@ the first frame), and the switches are bits:
 | `2` | `dump` | | `1 << 2` | `--no-container` |
 | `3` | `check` | | `1 << 3` | `--body` (`dump`) |
 | `4` | `frame` | | `1 << 4` | `--alpha` (`frame`) |
-| | | | `1 << 5` | `--points` (`frame`) |
+| `5` | `edit` | | `1 << 5` | `--points` (`frame`) |
 | | | | `1 << 6` | `--bounds` (`frame`) |
 | | | | `1 << 7` | `--named-only` (`frame`) |
+| | | | `1 << 8` | `--output` (`edit`): the patched bytes, not a report about them |
+| | | | `1 << 9` | `--self-test` (`edit`): write every record over itself |
 | | | | top byte | `--driver-mode`, which is a byte the plug-in's dispatcher is handed |
 
-Three differences from the command line are deliberate, and each is checked by `smoke.mjs`:
+The sixth verb reads its `in` buffer as three things rather than two: a patch, the `0x00` that ends
+it, and the file. A patch line is printable ASCII, so the first zero byte is an unambiguous boundary
+and a host has nothing to count:
+
+```js
+function patch(file, text) {
+  const head = new TextEncoder().encode(text);
+  const both = new Uint8Array(head.length + 1 + file.length);
+  both.set(head, 0);
+  both[head.length] = 0;
+  both.set(file, head.length + 1);
+  return both;
+}
+const patched = call(5, -1, 1 << 8, patch(file, 'remove 0x19'));  // the file, one record shorter
+```
+
+`1 << 8` is the only way to get bytes out of this module, and it is answered with the report instead
+when the run's own claims did not hold: bytes the report calls wrong are not a file to hand to a
+visitor. A self-test never answers with bytes at all, because the file it makes is the file it was
+given.
+
+Four differences from the command line are deliberate, and each is checked by `smoke.mjs`:
 
 - `check` answers with its document whether or not `--json` was sent. A host asking whether to
   believe a drawing wants a field to branch on, not a column of prose.
 - `--json` and `--svg` together are a command line `evan` refuses; here JSON wins.
 - A moment past the end of the show is a document carrying `"error"`, not a trap and not the
   zero-length answer a host would read as an empty frame.
+- A patch this module will not take is answered with `"error"` and the line that was refused, at the
+  same call and the same length any other answer costs. The verb's grammar lives in the core, so the
+  sentence is the one `evan edit` prints: a host that shows its own words over a refusal would be a
+  second grammar to keep honest, and the one the file's owner is holding is the other one.
 
 Everything a file asks for that this build cannot yet draw is a `needs` entry and a line under
 `"notes"` rather than a failure, in both shapes, for the same reason `evan check` keeps it out of its
@@ -102,14 +129,18 @@ build script checks are one rule and not two.
 
 ## What was checked, and by what
 
-- `tests/abi.rs` — 16 tests over the meanings of the numbers, calling `run` directly with bytes
+- `tests/abi.rs` — 22 tests over the meanings of the numbers, calling `run` directly with bytes
   in a slice. It also asserts `evan_wasm::DEFAULT_LEVEL == evan_cli::DEFAULT_LEVEL`, which is the
   only reason two crates that never link each other cannot drift apart on how to read a file
-  that never declared a level.
-- `smoke.mjs` — 40 checks through the exported boundary against a real `--profile wasm` module: that
-  a pointer this module handed out can be written from outside, that a length asked for with no
-  buffer is the length that comes back, that every verb answers, and that all 14 samples in the
-  repository answer `check` with `"ok":true` and `"rewrite":"byte-exact"`.
+  that never declared a level. One of the 22 runs the same patch through `evan_cli::run` and through
+  `answer` and compares the two files byte for byte, which is the whole reason the boundary has one
+  grammar rather than one per door.
+- `smoke.mjs` — 56 checks per file through the exported boundary against a real `--profile wasm`
+  module: that a pointer this module handed out can be written from outside, that a length asked for
+  with no buffer is the length that comes back, that every verb answers, that all 14 samples in the
+  repository answer `check` with `"ok":true` and `"rewrite":"byte-exact"`, and that the sixth verb's
+  `1 << 8` answer is byte-identical to a file the script cut itself out of the sample using only the
+  offsets the module's own `dump` reported. It takes a module and a file, so any file can be asked.
 
   ```sh
   node crates/evan-wasm/smoke.mjs                       # the module and sample it expects
@@ -126,16 +157,20 @@ module depends on functions it cannot check exist. So every call starts from the
 no state here to leak, and a page can draw a hundred frames without owning anything between two
 of them.
 
-The module is 183281 bytes at `--profile wasm`, and that profile is a measurement rather than a
+The module is 229905 bytes at `--profile wasm`, and that profile is a measurement rather than a
 default: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` was tried at `opt-level` of
-`z`, `s`, `2` and `3` against plain `--release`, and gave 215239, 208275, 183281 and 187659 against
-the 209570 plain `--release` gives. `opt-level = 2` is the smallest of the five and `z` is the
+`z`, `s`, `2` and `3` against plain `--release`, and gave 261903, 257840, 229905 and 234296 against
+the 260425 plain `--release` gives. `opt-level = 2` is the smallest of the five and `z` is the
 biggest, which is what it looks like when the bytes are `std`'s formatting and panic paths doing the
 same work through different intrinsics rather than linkage. So the way to shrink the file further
 is to feed less formatting into it, and `docs/STATUS.md` keeps that as open work with these numbers
 in it. Each of those five was measured after deleting the artifact and checking the build's exit
 status: an earlier record here had `s` winning because a failed build had left the previous `.wasm`
-in place, and three identical sizes in a row was that failure rather than a finding.
+in place, and three identical sizes in a row was that failure rather than a finding. The same five
+builds before the edit verb was added were 215239, 208275, 183281 and 187659 against 209570 - the
+whole patch grammar, the splice and the report it prints cost about 47 000 bytes, which is a great
+deal to buy a sixth verb, and the reason `docs/STATUS.md` lists the module's size as open work rather
+than as done.
 
 ## Reading order
 

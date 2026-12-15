@@ -41,6 +41,15 @@
 //! rule that decides any of these is the one in the core: unresolved means an
 //! input the caller supplies or a `Needs`, never a guess.
 //!
+//! ## One report, two doors
+//!
+//! [`text`], [`json`] and [`svg`] turn one reading into three shapes. [`edit`] is the same argument
+//! about a different question: it holds the single report a patch gets, so that the lines a terminal
+//! prints about a splice and the `"problems"` a page branches on come from one run over one file
+//! rather than two runs over two readings of it. What a patch *means* stays in the core
+//! ([`evan_format::edit`]), and so do the sentences it is refused with - this module adds only what a
+//! run can say about bytes it actually handled.
+//!
 //! [`evan_format`]: evan_format
 
 #![no_std]
@@ -48,6 +57,7 @@
 extern crate alloc;
 
 pub mod check;
+pub mod edit;
 pub mod json;
 pub mod svg;
 pub mod text;

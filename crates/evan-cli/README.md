@@ -20,7 +20,7 @@ Or from a clone without installing:
 cargo run -p evan-cli -- info research/samples/difc-zoom.eva
 ```
 
-## The five verbs
+## The six verbs
 
 | verb | what it answers |
 | --- | --- |
@@ -29,9 +29,14 @@ cargo run -p evan-cli -- info research/samples/difc-zoom.eva
 | `dump` | one line per record, in file order, with the summary the decoder gives |
 | `check` | whether this build's own claims about the file came true |
 | `frame` | one moment, as a report, a JSON document, or an SVG drawing |
+| `edit` | one record spliced out, over, or in - and the file that came out, with `-o` |
 
 `check` is a verb rather than a `--verbose` flag because a tool that reports its own doubts
-should not be the same tool that draws a pretty picture.
+should not be the same tool that draws a pretty picture. `edit` is a verb and not a switch because it
+is the only one that writes a file: the other five read, so `--output` means "put the report there",
+and on this one it means "put the patched bytes there". That difference is the reason the change
+switches are refused on the other five verbs - `evan info --remove 0x20` prints a report and looks
+like it worked, which is how a file you did not mean to touch gets touched.
 
 ```console
 $ evan check research/samples/difc-mono_polyline.eva
@@ -53,14 +58,37 @@ $ evan frame research/samples/difc-mono_polyline.eva --svg -o frame-0.svg
 frame-0.svg 1057 bytes
 ```
 
+`--remove`, `--replace` and `--insert-after` take a byte offset, and `--patch FILE` (or `-` for
+standard input) takes a file of them, one change to a line; `--self-test` patches every record in the
+file with a byte-exact copy of itself, which is the corpus sweep in one command. The grammar is the
+format's, not this crate's, and `docs/format/editing.md` is its page:
+
+```console
+$ evan edit research/samples/difc-nested.eva --remove 0x4c -o fixed.eva
+file     research/samples/difc-nested.eva
+read     as driver mode 0, with a container to attach objects to
+level    0x0100 declared
+patch    1 change, one record removed
+         remove 0x0000004c
+size     203 -> 200 bytes (-3)
+records  16 -> 15
+result   end of 15 records, 0 resynchronisation(s), 0 byte(s) past the terminator
+written  fixed.eva 200 bytes
+verdict  applied: the result walks, with the 15 record(s) the patch asked for
+```
+
 ## Exit codes
 
 | code | meaning |
 | --- | --- |
 | 0 | the command ran |
 | 1 | `check` found a claim about this build's own reading that did not hold |
-| 2 | the command line, or a moment past the end of the show |
-| 3 | the file could not be read, or is not EVA |
+| 2 | the command line, a moment past the end of the show, or a patch this file will not take |
+| 3 | the file could not be read, or is not EVA, or the patch file could not be read |
+
+Two of those are worth their own number because they are two different fixes: a refusal of *the
+patch* means the file is fine and what was asked of it was not, and a refusal of *a file* means the
+patch was never read.
 
 What a file asks for that this build cannot yet do - a gradient, a font, a cast's corners - is
 reported under `notes` and does **not** change the status. Nearly every real file wants one of
@@ -68,11 +96,12 @@ those, and a command that exited 1 about it would exit 1 always.
 
 ## `--json`
 
-`info`, `dump`, `check` and `frame` take `--json`. Every number in it is an integer in the
+`info`, `dump`, `check`, `frame` and `edit` take `--json`. Every number in it is an integer in the
 format's own unit: coordinates are sixteenths of a pixel, durations are centiseconds. Bytes -
 a file name, Shift-JIS text, an inline resource - are emitted losslessly as an object with the
 byte count and the hex of what is there, because there is no code page to guess them back
-from. See `docs/format/json.md`.
+from. Every document is written by `evan_view::json`, and that module's docs are the contract for
+its fields; no door has a writer of its own.
 
 ## What this crate deliberately has no
 

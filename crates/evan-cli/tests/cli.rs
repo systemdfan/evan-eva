@@ -61,6 +61,31 @@ fn show() -> Vec<u8> {
     out
 }
 
+/// The same file with a record that copies an object by its position in a list.
+///
+/// One `'R`' after the shape, which is the shape five of the record tags have: a payload naming an
+/// object by counting the objects that came before it, so a record inserted upstream of it makes the
+/// number mean the next object along. What the rest of the payload means is another document's
+/// business; what matters here is that `evan edit` counts those records and says so rather than
+/// letting it pass, and this is the file that claim is checked against.
+fn copying() -> Vec<u8> {
+    let mut out = show();
+    // Cut the terminator, put the `'R`' in front of it, and put the terminator back: the walk has to
+    // reach the end of this file for the note to be about a record and not about a broken file.
+    out.truncate(out.len() - 2);
+    out.extend(record(b'R', 15, &[0x01, 0x09, 0x42, 0x09, 0x05]));
+    out.extend_from_slice(&[0xff, 0xff]);
+    out
+}
+
+/// A sample from the repository, or `None` where they are not kept.
+fn sample(name: &str) -> Option<Vec<u8>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../research/samples")
+        .join(name);
+    std::fs::read(path).ok()
+}
+
 /// A directory for one test's files, named so two tests cannot step on each other.
 fn scratch(what: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("evan-cli-{}-{what}", std::process::id()));
@@ -135,9 +160,9 @@ fn the_usage_page_lists_every_switch_next_to_the_verbs_that_read_it() {
             .lines()
             .find(|line| line.trim_start().starts_with(&flag))
             .unwrap_or_else(|| panic!("{flag} should start a line of its own"));
-        // A switch every verb reads is written "(all five commands)" rather than spelled out
-        // five times on one line; the shorthand is only allowed when it really is all five.
-        let shorthand = line.contains("all five commands");
+        // A switch every verb reads is written "(all six commands)" rather than spelled out
+        // six times on one line; the shorthand is only allowed when it really is all six.
+        let shorthand = line.contains("all six commands");
         for verb in *verbs {
             assert!(
                 shorthand || line.contains(verb),
@@ -205,6 +230,12 @@ fn a_switch_from_another_verb_is_refused_with_the_verb_it_belongs_to() {
         (vec!["dump", "--at", "12", "x.eva"], "frame"),
         (vec!["pages", "--json", "x.eva"], "info"),
         (vec!["check", "--points", "x.eva"], "frame"),
+        // The change switches belong to one verb, and a removal nobody asked for is worse than a
+        // report nobody read: `evan info --remove 0x20` still prints a report and looks like it
+        // worked, which is exactly how a file you did not mean to touch gets touched.
+        (vec!["info", "--remove", "0x20", "x.eva"], "edit"),
+        (vec!["frame", "--payload", "0011", "x.eva"], "edit"),
+        (vec!["edit", "--body", "x.eva", "--remove", "0x20"], "dump"),
     ] {
         let made = run_words(&words);
         assert_eq!(made.code, Code::Usage, "{words:?}");
@@ -662,6 +693,430 @@ fn a_file_with_no_frame_to_show_is_explained() {
         made.err.contains("evan check"),
         "say where to look: {}",
         made.err
+    );
+}
+
+// ---- the changes ---------------------------------------------------------------
+
+#[test]
+fn an_edit_writes_a_file_and_says_what_happened_to_the_bytes() {
+    let path = written("write", "show.eva", &show());
+    let out = scratch("write").join("shorter.eva");
+    let made = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--remove",
+        "0x19",
+        "-o",
+        out.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    assert!(
+        made.out.contains("patch    1 change, one record removed"),
+        "{}",
+        made.out
+    );
+    assert!(made.out.contains("records  4 -> 3"), "{}", made.out);
+    // The `-o` of this verb is the file and not the report, which is the one place the switch means
+    // something different than it does on the other five verbs.
+    let bytes = std::fs::read(&out).expect("the file the command named");
+    assert_eq!(
+        bytes.len(),
+        show().len() - 12,
+        "the record's own bytes are gone"
+    );
+    assert_eq!(
+        &bytes[..0x19],
+        &show()[..0x19],
+        "and nothing before the change moved"
+    );
+    assert!(bytes.ends_with(&[0xff, 0xff]), "the terminator came across");
+    assert!(
+        made.out
+            .contains(&format!("{} {} bytes", out.display(), bytes.len())),
+        "the report names the file and the length it wrote: {}",
+        made.out
+    );
+    // And the file it left is one the same program reads back, which is the claim a person who ran
+    // this against a file they care about is relying on.
+    let back = run_words(&["dump", out.to_str().expect("utf-8")]);
+    assert_eq!(back.code, Code::Ok, "{}", back.err);
+    assert_eq!(back.out.lines().count(), 3, "{}", back.out);
+}
+
+#[test]
+fn a_change_typed_as_switches_and_a_change_read_from_a_file_are_one_change() {
+    // The whole reason the one-shot switches are joined into a line of the patch grammar instead of
+    // being applied directly: two spellings of one change that produced two files would mean there
+    // are two grammars, and a person holding a patch file could not tell which one they had.
+    let path = written("doors", "show.eva", &show());
+    let by_switches = scratch("doors").join("switches.eva");
+    let by_file = scratch("doors").join("file.eva");
+    let patch_file = written(
+        "doors",
+        "one.patch",
+        b"# the shape at the end\nremove 0x19\n\n",
+    );
+    let switches = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--remove",
+        "0x19",
+        "-o",
+        by_switches.to_str().expect("utf-8"),
+    ]);
+    let from_file = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--patch",
+        patch_file.to_str().expect("utf-8"),
+        "-o",
+        by_file.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(switches.code, Code::Ok, "{}", switches.err);
+    assert_eq!(from_file.code, Code::Ok, "{}", from_file.err);
+    assert_eq!(
+        std::fs::read(&by_switches).expect("the first file"),
+        std::fs::read(&by_file).expect("the second file"),
+        "one change, two spellings, two different files"
+    );
+}
+
+#[test]
+fn a_file_of_changes_is_read_line_by_line_and_the_report_shows_them() {
+    let path = written("patch", "show.eva", &show());
+    let out = scratch("patch").join("both.eva");
+    // A comment and a blank line, because a patch somebody keeps in a directory has both, and the
+    // comment character is the only one the grammar reserves.
+    let patch_file = written(
+        "patch",
+        "two.patch",
+        b"# take out the page close and the shape\nremove 0x16\n\n  # and the drawing too\nremove 0x19\n",
+    );
+    let made = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--patch",
+        patch_file.to_str().expect("utf-8"),
+        "-o",
+        out.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    assert!(
+        made.out.contains("patch    2 changes, 2 record(s) removed"),
+        "{}",
+        made.out
+    );
+    // Both lines, in the file's own order, with the offsets written out the way the report writes
+    // every offset: a person comparing this with their patch file should be able to read across.
+    assert!(made.out.contains("remove 0x00000016"), "{}", made.out);
+    assert!(made.out.contains("remove 0x00000019"), "{}", made.out);
+    assert!(made.out.contains("records  4 -> 2"), "{}", made.out);
+    let machine = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--patch",
+        patch_file.to_str().expect("utf-8"),
+        "--json",
+    ]);
+    assert!(machine.out.contains("\"verb\":\"edit\""), "{}", machine.out);
+    assert!(machine.out.contains("\"ok\":true"), "{}", machine.out);
+    assert_eq!(counted(&machine.out, "removed"), Some(2), "{}", machine.out);
+    assert_eq!(counted(&machine.out, "added"), Some(0), "{}", machine.out);
+    assert!(
+        machine.out.contains("--output FILE"),
+        "the document says how to be handed the bytes: {}",
+        machine.out
+    );
+}
+
+#[test]
+fn a_new_record_lands_where_the_record_it_follows_ends() {
+    let path = written("insert", "show.eva", &show());
+    let out = scratch("insert").join("grown.eva");
+    let made = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--insert-after",
+        "0x16",
+        "--tag",
+        "L",
+        "--attr",
+        "2",
+        "--payload",
+        "00000000000000a00000",
+        "-o",
+        out.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    // The offset is the answer to the question an insertion actually invites: not "did it apply" but
+    // "where is mine now", and the report gives it rather than making it out of the record's size.
+    assert!(
+        made.out
+            .contains("new      0x00000019, where the record it follows ends"),
+        "{}",
+        made.out
+    );
+    let bytes = std::fs::read(&out).expect("the file the command named");
+    assert_eq!(
+        bytes.len(),
+        show().len() + 12,
+        "a record of twelve bytes went in"
+    );
+    let back = run_words(&["dump", out.to_str().expect("utf-8")]);
+    let lines: Vec<&str> = back.out.lines().collect();
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert!(lines[3].starts_with("0x00000019  L"), "{}", lines[3]);
+    assert!(
+        lines[4].starts_with("0x00000025  L"),
+        "and mine moved along: {}",
+        lines[4]
+    );
+}
+
+#[test]
+fn a_change_upstream_of_a_copy_record_says_so_and_still_exits_zero() {
+    // The caveat is a note and not a problem, because it is about what the *file* goes on to mean and
+    // not about whether the patch applied: `apply` does not renumber the source offsets a copy record
+    // holds, and a file whose numbers were meant as positions will name one object further on. Failing
+    // a run for that would refuse the only edit that can add an object at all.
+    let path = written("copies", "copying.eva", &copying());
+    let made = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--insert-after",
+        "0x16",
+        "--tag",
+        "L",
+        "--attr",
+        "2",
+        "--payload",
+        "00000000000000a00000",
+    ]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    assert!(
+        made.out
+            .contains("1 record(s) after 0x00000016 copy an object by its position"),
+        "{}",
+        made.out
+    );
+    // Asked downstream of the copy record, the same command has nothing to warn about.
+    let after = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--insert-after",
+        "0x25",
+        "--tag",
+        "L",
+        "--attr",
+        "2",
+        "--payload",
+        "00000000000000a00000",
+    ]);
+    assert_eq!(after.code, Code::Ok, "{}", after.err);
+    assert!(!after.out.contains("notes "), "{}", after.out);
+}
+
+#[test]
+fn the_self_test_reads_a_file_and_writes_nothing() {
+    let path = written("selftest", "show.eva", &show());
+    let made = run_words(&["edit", path.to_str().expect("utf-8"), "--self-test"]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    // One change per record, none of them printed: what the run claims is in the verdict line, and
+    // four hundred lines of `replace` would bury it.
+    assert!(made.out.contains("patch    4 changes"), "{}", made.out);
+    assert!(!made.out.contains("replace 0x"), "{}", made.out);
+    assert!(
+        made.out
+            .contains("verdict  held: the file came back byte for byte"),
+        "{}",
+        made.out
+    );
+    assert!(made.out.contains("written  nothing"), "{}", made.out);
+    assert_eq!(
+        std::fs::read(&path).expect("the file that went in"),
+        show(),
+        "a run that writes nothing must not have touched the file"
+    );
+    // The claim in the shape a script reads, since the point of the verb is a corpus sweep.
+    let machine = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--self-test",
+        "--json",
+    ]);
+    assert!(
+        machine.out.contains("\"selfTest\":\"byte-exact\""),
+        "{}",
+        machine.out
+    );
+    assert!(machine.out.contains("\"ok\":true"), "{}", machine.out);
+}
+
+#[test]
+fn a_switch_that_cannot_be_given_with_another_is_refused_rather_than_decided() {
+    // None of these are a command line this program could carry out without guessing, and the report
+    // of a run that guessed is indistinguishable from the report of the run that was asked for. The
+    // file is a real one so that nothing here is refused for the wrong reason.
+    let path = written("switches", "show.eva", &show());
+    let file = path.to_str().expect("utf-8");
+    for (words, wants) in [
+        // Two changes on one command line: which one was meant is not this program's to choose.
+        (
+            vec!["edit", file, "--remove", "0x10", "--replace", "0x20"],
+            "one change",
+        ),
+        // A field beside a verb that takes none. Refused one step further in than the rest - by the
+        // format's parser, which is the one that knows `remove` has no payload, and not by argv - and
+        // with the same number, because a person holding a command line has no use for the difference.
+        (
+            vec!["edit", file, "--remove", "0x10", "--payload", "0011"],
+            "a word too many",
+        ),
+        // The switches and a patch file: the same argument given twice, one line at a time.
+        (
+            vec!["edit", file, "--patch", "p.txt", "--remove", "0x10"],
+            "--patch",
+        ),
+        // A self-test that writes the file it was given back over itself.
+        (
+            vec!["edit", file, "--self-test", "-o", "out.eva"],
+            "--self-test",
+        ),
+        // And a verb with no change at all, which is the same mistake one step earlier.
+        (vec!["edit", file], "no change"),
+    ] {
+        let made = run_words(&words);
+        assert_eq!(made.code, Code::Usage, "{words:?}");
+        assert!(
+            made.err.contains(wants),
+            "{words:?} should say {wants}: {}",
+            made.err
+        );
+        assert!(made.err.ends_with('\n'), "{words:?}");
+        assert!(made.out.is_empty(), "{words:?}");
+    }
+    // The refusals argv makes for itself point at the page, because the page is the answer to
+    // "which switch did I mean". A refusal from the format's parser does not: it names the line and
+    // the verb, which is more than `--help` would tell whoever wrote the patch.
+    for words in [
+        vec!["edit", file, "--remove", "0x10", "--replace", "0x20"],
+        vec!["edit", file, "--patch", "p.txt", "--remove", "0x10"],
+        vec!["edit", file, "--self-test", "-o", "out.eva"],
+        vec!["edit", file],
+    ] {
+        let made = run_words(&words);
+        assert!(made.err.contains("--help"), "{words:?}: {}", made.err);
+    }
+}
+
+#[test]
+fn a_patch_this_file_will_not_take_exits_two_and_says_why() {
+    // The file is fine and the patch is not, which is the same finding as a typo in a switch and
+    // gets the same number. The sentence is the kernel's, and it names the offset.
+    let path = written("refused", "show.eva", &show());
+    let made = run_words(&["edit", path.to_str().expect("utf-8"), "--remove", "0x0"]);
+    assert_eq!(made.code, Code::Usage, "{}", made.out);
+    assert!(made.err.contains("is not a record"), "{}", made.err);
+    assert!(made.err.contains("0x00000000"), "{}", made.err);
+    assert!(made.out.is_empty(), "{}", made.out);
+
+    // A line that is not a line is refused the same way, with the line number of the patch file.
+    let patch_file = written("refused", "bad.patch", b"remove 0x10\nnope\n");
+    let words = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--patch",
+        patch_file.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(words.code, Code::Usage, "{}", words.out);
+    assert!(words.err.contains("line 2"), "{}", words.err);
+
+    // A patch that asks for a record a file does not have is the same refusal, and a person who has
+    // the file open in a hex editor can check it against the numbers in the sentence.
+    let past = run_words(&["edit", path.to_str().expect("utf-8"), "--remove", "0x400"]);
+    assert_eq!(past.code, Code::Usage, "{}", past.out);
+    assert!(past.err.contains("are 4 of them"), "{}", past.err);
+}
+
+#[test]
+fn a_patch_file_that_cannot_be_read_is_the_exit_code_for_a_file() {
+    // Three, the number for "a file this program was asked to read could not be read" - a different
+    // finding from a patch that was read and refused, which is two.
+    let path = written("unreadable", "show.eva", &show());
+    let made = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--patch",
+        scratch("unreadable")
+            .join("nowhere.patch")
+            .to_str()
+            .expect("utf-8"),
+    ]);
+    assert_eq!(made.code, Code::Unreadable, "{}", made.out);
+    assert!(made.err.contains("nowhere.patch"), "{}", made.err);
+
+    // And a file of bytes that are not text: the patch is refused as the unreadable file it is,
+    // rather than patched from whatever the bytes could be coaxed into saying.
+    let bytes = written("unreadable", "bytes.patch", &[0xffu8, 0xfe, 0x00, 0x01]);
+    let words = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--patch",
+        bytes.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(words.code, Code::Unreadable, "{}", words.out);
+    assert!(words.err.contains("bytes.patch"), "{}", words.err);
+}
+
+#[test]
+fn a_report_about_the_patched_file_is_asked_for_by_name() {
+    // `--report` is `check`'s claims over the file the patch made, added to the edit's own two lists.
+    // The switch earns its place by being the same set of questions rather than a gentler one written
+    // for an editor: what is worth asking before a patch is worth asking after one.
+    let Some(data) = sample("difc-nested.eva") else {
+        eprintln!("no sample to patch, nothing checked");
+        return;
+    };
+    let path = written("report", "difc-nested.eva", &data);
+    let plain = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--insert-after",
+        "0x40",
+        "--tag",
+        "L",
+        "--attr",
+        "2",
+        "--payload",
+        "000003c00b4005000500",
+    ]);
+    let reported = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--insert-after",
+        "0x40",
+        "--tag",
+        "L",
+        "--attr",
+        "2",
+        "--payload",
+        "000003c00b4005000500",
+        "--report",
+    ]);
+    assert_eq!(plain.code, Code::Ok, "{}", plain.err);
+    assert_eq!(reported.code, Code::Ok, "{}", reported.err);
+    assert!(
+        !plain.out.contains("notes "),
+        "the patch alone has nothing to note: {}",
+        plain.out
+    );
+    // What `check` has to say about this file, which the edit report did not carry a line for.
+    assert!(reported.out.contains("not recovered"), "{}", reported.out);
+    assert!(
+        reported.out.contains("cast-corners"),
+        "the need is named in the same words `check` uses: {}",
+        reported.out
     );
 }
 

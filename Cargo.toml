@@ -56,16 +56,21 @@ too_many_lines = "allow"
 # One profile for the wasm module, and the numbers it was chosen on. `evan-wasm` is built with
 # `--profile wasm`, not with `--release`. The same four `opt-level`s were measured over the whole
 # crate set - `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` - against plain `--release`, and
-# the module came out 183281 bytes at `2`, 187659 at `3`, 208275 at `s`, 215239 at `z` and 209570 at
-# plain `--release`. `opt-level = 2` is therefore the one kept: the flag that optimises for speed
-# makes the smallest file, and the two that optimise for size make larger ones, which is what
-# `std`'s formatting machinery doing the same work with different intrinsics looks like.
+# with the sixth verb in the module the artifact came out 229905 bytes at `2`, 234296 at `3`, 257840
+# at `s`, 261903 at `z` and 260425 at plain `--release`. The same five builds before the edit path
+# gave 183281, 187659, 208275, 215239 and 209570. `opt-level = 2` is therefore the one kept: the flag
+# that optimises for speed makes the smallest file, and the two that optimise for size make larger
+# ones, which is what `std`'s formatting machinery doing the same work with different intrinsics
+# looks like.
 #
 # An earlier version of this comment recorded `s` as the winner at 207933, with `2` and `3` the same
 # size. It was wrong, and the reason is worth keeping: a rejected `--config` override leaves the
 # previous build's `.wasm` in place, so the "measurement" read a stale file - three identical sizes
 # was the failure, not a finding. Each number above was taken after deleting the artifact and
-# checking the build's exit status; anyone re-measuring this should do the same.
+# checking the build's exit status; anyone re-measuring this should do the same. The mistake is easy
+# to repeat from a shell that eats the quotes of `--config 'profile.wasm.opt-level="z"'` on its way
+# to cargo, so these five were taken with `CARGO_PROFILE_WASM_OPT_LEVEL=z`, which has no quotes to
+# lose.
 #
 # `panic = "abort"` is kept for a second reason than bytes: five `extern "C"` functions have no way
 # to carry a panic, and a module that traps on `unreachable` tells a host something a host can act

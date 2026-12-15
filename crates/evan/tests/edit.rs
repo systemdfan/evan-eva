@@ -10,9 +10,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use evan_format::edit::spec::{apply as apply_spec, parse as parse_spec, render, Op, SpecError};
-use evan_format::edit::{apply, record_at, Change, EditError};
-use evan_format::{parse, Record, Writer, EMBEDDED_MAGIC, TERMINATOR};
+use evan_format::edit::spec::{
+    apply as apply_spec, every_record, parse as parse_spec, render, Op, SpecError,
+};
+use evan_format::edit::{apply, copies_by_position, record_at, Change, EditError};
+use evan_format::{parse, Builder, Policy, Record, Writer, EMBEDDED_MAGIC, TERMINATOR};
 
 /// The header every file in the corpus starts with, at the length the corpus uses.
 const HEADER: &[u8] = b"#\x0aEVA-Sharp ";
@@ -639,27 +641,135 @@ fn a_writer_built_from_a_changed_file_reproduces_it() {
 fn every_record_of_every_sample_can_be_replaced_with_itself() {
     // The strongest form of "nothing else moves": writing a record back over itself has to be the
     // identity, on files with resynchronisation bytes, trailers, inline resources and 600 records.
+    //
+    // It runs over `spec::every_record` and not over hand-written `Change`s, because that is the same
+    // patch `evan edit --self-test` runs and the same claim a report prints about it - a sweep that
+    // used a different patch from the one the doors ship would leave the shipped one untested.
     let files = present();
     assert!(!files.is_empty(), "no samples on this machine");
     let mut checked = 0usize;
     for path in &files {
         let data = fs::read(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
         let stream = parse(&data).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
-        let changes: Vec<Change<'_>> = stream
-            .records()
-            .iter()
-            .map(|record| Change::Replace {
-                at: record.offset,
-                tag: record.tag,
-                attr: record.attr,
-                body: record.body,
-            })
-            .collect();
-        let out = apply(&data, &changes).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+        let patch = every_record(&stream);
+        assert_eq!(
+            patch.len(),
+            stream.records().len(),
+            "{}: one change per record",
+            name(path)
+        );
+        // The report a person is shown is the patch that was applied: same list, same text, and it
+        // reads back. A `--self-test` that printed a different patch from the one it ran would be a
+        // report about a file nobody wrote.
+        let spelled = render(&patch);
+        assert_eq!(
+            parse_spec(&spelled).expect("the report reads back"),
+            patch,
+            "{}: the report is not the patch",
+            name(path)
+        );
+        let out =
+            apply_spec(&data, &patch).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
         assert_eq!(out, data, "{}: a record is its own replacement", name(path));
-        checked += changes.len();
+        checked += patch.len();
     }
     assert!(checked > 100, "only {checked} records exercised");
+}
+
+#[test]
+fn a_refusal_about_a_word_too_many_says_what_that_verb_took() {
+    // The sentence is worth pinning, because the two halves of the grammar take different numbers of
+    // fields and a refusal that says "four" about a `remove` line sends a person to look for fields
+    // they never left out.
+    let extra = |spec: &str| match parse_spec(spec) {
+        Err(SpecError::ExtraField { verb, word, .. }) => (verb, word),
+        other => panic!("expected a word-too-many refusal, got {other:?}"),
+    };
+    let (verb, word) = extra("remove 0x10 0x20\n");
+    assert_eq!(verb, "remove");
+    assert_eq!(word, "0x20");
+    assert_eq!(
+        parse_spec("remove 0x10 0x20\n")
+            .err()
+            .map(|why| why.to_string()),
+        Some("line 1: 0x20 is a word too many: remove takes an offset".to_string()),
+    );
+    assert_eq!(
+        parse_spec("replace 0x10 'L' 2 - x\n")
+            .err()
+            .map(|why| why.to_string()),
+        Some(
+            "line 1: x is a word too many: replace takes an offset, a tag, an attribute and a \
+             payload"
+                .to_string()
+        ),
+    );
+}
+
+#[test]
+fn a_record_written_over_itself_is_the_patch_that_changes_nothing() {
+    let data = file();
+    let stream = parse(&data).expect("walks");
+    let one = stream.records()[1];
+    let patch = [Op::itself(&one)];
+    assert_eq!(
+        render(&patch),
+        "replace 0x00000010 'I' 4 014000f0\n",
+        "the spelling a report prints"
+    );
+    assert_eq!(apply_spec(&data, &patch).expect("applies"), data);
+    assert_eq!(
+        every_record(&stream)[1],
+        Op::itself(&one),
+        "the whole-file patch is this one, repeated"
+    );
+}
+
+#[test]
+fn the_copy_records_are_the_records_that_name_a_copied_object() {
+    // `copies_by_position` is what lets a report say "this insertion shifts numbers", so it has to
+    // agree with the builder in both directions on real files: every record with one of the five tags
+    // made an object that knows what it copied, and no other record made one that does.
+    for path in present() {
+        let data = fs::read(&path).expect("readable");
+        let stream = parse(&data).expect("walks");
+        let mut builder = Builder::new(
+            stream.level().unwrap_or(evan_format::Level(0x0100)),
+            Policy::default(),
+        );
+        for record in stream.records() {
+            builder.push(record);
+        }
+        let scene = builder.finish();
+        for record in stream.records() {
+            let made = scene
+                .objects
+                .iter()
+                .find(|object| object.offset == record.offset);
+            let Some(object) = made else {
+                // A copy whose number named nothing was dropped rather than made, and `evan check`
+                // counts that as `unresolved`; there is no object here to disagree with the predicate.
+                continue;
+            };
+            if copies_by_position(record.tag) {
+                assert!(
+                    object.copy_of.is_some(),
+                    "{}: {:?} at 0x{:08x} is one of the five and copied nothing",
+                    name(&path),
+                    char::from(record.tag),
+                    record.offset
+                );
+            } else {
+                assert!(
+                    object.copy_of.is_none(),
+                    "{}: {:?} at 0x{:08x} copied an object and is not one of the five",
+                    name(&path),
+                    char::from(record.tag),
+                    record.offset
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -878,9 +988,18 @@ fn a_refusal_names_the_line_and_the_field_it_was_reaching_for() {
         ),
         (
             "insert-after 0x10 'X' 11 -  extra\n",
-            SpecError::UnknownVerb {
+            SpecError::ExtraField {
                 line: 1,
-                word: "insert-after takes four fields, and there is a extra".to_string(),
+                verb: "insert-after",
+                word: "extra".to_string(),
+            },
+        ),
+        (
+            "remove 0x10  'X'\n",
+            SpecError::ExtraField {
+                line: 1,
+                verb: "remove",
+                word: "'X'".to_string(),
             },
         ),
         (

@@ -11,9 +11,10 @@
 use std::path::Path;
 
 use evan_wasm::{
-    json_wanted, reading, run, ABI, FLAG_ALPHA, FLAG_BODY, FLAG_BOUNDS, FLAG_DRIVER_SHIFT,
-    FLAG_JSON, FLAG_NAMED_ONLY, FLAG_NO_CONTAINER, FLAG_POINTS, FLAG_SVG, MOMENT_FIRST, VERBS,
-    VERB_CHECK, VERB_DUMP, VERB_FRAME, VERB_INFO, VERB_PAGES,
+    answer, json_wanted, reading, run, Answer, ABI, FLAG_ALPHA, FLAG_BODY, FLAG_BOUNDS, FLAG_BYTES,
+    FLAG_DRIVER_SHIFT, FLAG_JSON, FLAG_NAMED_ONLY, FLAG_NO_CONTAINER, FLAG_POINTS, FLAG_SELF_TEST,
+    FLAG_SVG, MOMENT_FIRST, VERBS, VERB_CHECK, VERB_DUMP, VERB_EDIT, VERB_FRAME, VERB_INFO,
+    VERB_PAGES,
 };
 
 /// One record as it sits in a file.
@@ -71,17 +72,38 @@ fn number(document: &str, key: &str) -> Option<String> {
     (!taken.is_empty()).then_some(taken)
 }
 
+/// One verb's buffer: a patch, the `0x00` that ends it, and the file it is a patch for.
+///
+/// Written here rather than passed in as two arguments because the point of the shape is that a host
+/// has one buffer and one length: a test that handed the two halves separately would not be testing
+/// the split.
+fn both(patch: &str, file: &[u8]) -> Vec<u8> {
+    let mut out = patch.as_bytes().to_vec();
+    out.push(0);
+    out.extend_from_slice(file);
+    out
+}
+
+/// A scratch directory, and the one arrangement the two-door test needs: the same bytes in a file.
+fn scratch(what: &str, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("evan-wasm-{}-{what}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a writable scratch directory");
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).expect("a writable scratch directory");
+    path
+}
+
 // ---- the numbers themselves ----------------------------------------------------
 
 #[test]
-fn the_five_verbs_are_the_ones_the_command_has_in_the_order_it_lists_them() {
+fn the_six_verbs_are_the_ones_the_command_has_in_the_order_it_lists_them() {
     // The numbers a host sends, checked against the words they stand for. `evan-cli` owns the
     // list's order through its `--help`, and a host reading `info` off index 0 is relying on
     // this test more than on anything else in the repository.
-    assert_eq!(VERBS, ["info", "pages", "dump", "check", "frame"]);
+    assert_eq!(VERBS, ["info", "pages", "dump", "check", "frame", "edit"]);
     assert_eq!(
-        [VERB_INFO, VERB_PAGES, VERB_DUMP, VERB_CHECK, VERB_FRAME,],
-        [0, 1, 2, 3, 4]
+        [VERB_INFO, VERB_PAGES, VERB_DUMP, VERB_CHECK, VERB_FRAME, VERB_EDIT],
+        [0, 1, 2, 3, 4, 5]
     );
     assert_eq!(
         ABI, 1,
@@ -127,11 +149,14 @@ fn json_is_a_switch_and_not_a_verb() {
 
 #[test]
 fn a_verb_that_does_not_exist_is_answered_and_not_guessed() {
-    for verb in [5, 9, 40, u32::MAX] {
+    for verb in [6, 9, 40, u32::MAX] {
         let made = run(verb, MOMENT_FIRST, 0, &show());
         assert!(made.contains("\"error\""), "{verb} answered {made}");
         assert!(made.contains("not a verb"), "{verb} answered {made}");
-        assert!(made.contains("info, pages, dump, check, frame"), "{made}");
+        assert!(
+            made.contains("info, pages, dump, check, frame, edit"),
+            "the answer lists what this module does have: {made}"
+        );
     }
 }
 
@@ -342,6 +367,138 @@ fn a_moment_past_the_end_is_a_document_and_not_an_empty_frame() {
     assert!(nothing.contains("0 frame"), "{nothing}");
 }
 
+// ---- the sixth verb ------------------------------------------------------------
+
+#[test]
+fn a_patch_and_a_file_come_out_of_one_buffer_in_the_order_the_docs_promise() {
+    let data = show();
+    let made = run(VERB_EDIT, MOMENT_FIRST, 0, &both("remove 0x19", &data));
+    assert!(
+        made.contains("patch    1 change, one record removed"),
+        "{made}"
+    );
+    assert!(made.contains("records  4 -> 3"), "{made}");
+    // The bytes exist but were not asked for, and a report that did not say so would leave a host
+    // looking for a file it never requested.
+    assert!(made.contains("written  nothing"), "{made}");
+    assert!(!made.contains("\"error\""), "{made}");
+}
+
+#[test]
+fn a_host_that_asks_for_the_file_gets_the_file_and_not_a_word_about_it() {
+    let data = show();
+    let input = both("remove 0x19", &data);
+    let Answer::Bytes(made) = answer(VERB_EDIT, MOMENT_FIRST, FLAG_BYTES, &input) else {
+        panic!("a host that asked for bytes was not given any");
+    };
+    // The `'L'` record is two bytes of tag and attribute and ten of points.
+    assert_eq!(
+        made.len(),
+        data.len() - 12,
+        "the record is gone and so are its bytes"
+    );
+    assert_eq!(
+        &made[..0x19],
+        &data[..0x19],
+        "nothing before the patch moved"
+    );
+    assert!(made.ends_with(&[0xff, 0xff]), "the terminator came across");
+    // And what it handed back is a file the same module can check, which is the claim a page needs
+    // before it offers a download: the patch did not just make bytes, it made a file.
+    let document = run(VERB_CHECK, MOMENT_FIRST, FLAG_JSON, &made);
+    assert!(document.contains("\"ok\":true"), "{document}");
+    assert_eq!(
+        number(&document, "records").as_deref(),
+        Some("3"),
+        "{document}"
+    );
+}
+
+#[test]
+fn a_patch_that_is_not_a_patch_is_answered_with_the_line_that_was_refused() {
+    let made = run(VERB_EDIT, MOMENT_FIRST, 0, &both("nope", &show()));
+    assert!(made.contains("\"error\""), "{made}");
+    assert!(made.contains("line 1"), "the line is named: {made}");
+    // The sentence is the kernel's, which is the whole reason there is one grammar: the same words
+    // typed at a terminal are refused with the same words.
+    assert!(made.contains("remove, replace or insert-after"), "{made}");
+}
+
+#[test]
+fn a_buffer_with_too_little_in_it_says_which_half_is_missing() {
+    // Two mistakes a host can make with one buffer, and they are answered apart because the fixes
+    // are apart. Nothing to split at all - and a bare patch has no `0x00` in it - says the patch was
+    // the whole call.
+    let made = run(VERB_EDIT, MOMENT_FIRST, 0, b"remove 0x19");
+    assert!(made.contains("\"error\""), "{made}");
+    assert!(made.contains("no patch"), "{made}");
+
+    // And a file sent with no patch in front of it is the more dangerous one, because a real file
+    // does contain `0x00` bytes - the points in `show()` have five of them - so the split finds
+    // something and the tail of a file is what gets read as one. It is refused, and the sentence
+    // names the file rather than the patch, which is the half that is actually wrong here. A boundary
+    // that guessed "the first part is a patch" would have answered with a report about nothing.
+    let forgetful = run(VERB_EDIT, MOMENT_FIRST, 0, &show());
+    assert!(forgetful.contains("\"error\""), "{forgetful}");
+    assert!(
+        forgetful.contains("the file beside the patch"),
+        "the answer says which half it could not read: {forgetful}"
+    );
+}
+
+#[test]
+fn a_self_test_never_hands_back_a_file_holding_its_own_bytes() {
+    // `FLAG_BYTES` beside `FLAG_SELF_TEST` would be a way to overwrite a file with itself while
+    // believing you had changed it, so the bit is refused and the verdict is what comes back.
+    let data = show();
+    let made = answer(
+        VERB_EDIT,
+        MOMENT_FIRST,
+        FLAG_BYTES | FLAG_SELF_TEST,
+        &both("", &data),
+    );
+    let Answer::Text(report) = made else {
+        panic!("a self-test handed back a file");
+    };
+    assert!(report.contains("verdict  held"), "{report}");
+    assert!(report.contains("4 changes"), "{report}");
+    assert!(report.contains("the self-test writes nothing"), "{report}");
+}
+
+#[test]
+fn the_same_patch_at_a_terminal_and_in_a_module_is_the_same_file() {
+    // The reason `evan_view::edit` exists at all. A page that downloaded one file and a terminal that
+    // wrote another for the same words is the bug this whole layer is a correction of, and the only
+    // way to know it has not come back is to make both and compare the bytes.
+    let data = show();
+    let path = scratch("doors", "show.eva", &data);
+    let out = path.with_file_name("patched-by-command.eva");
+    let made = evan_cli::run(&[
+        "edit",
+        path.to_str().expect("a path a test can spell"),
+        "--remove",
+        "0x19",
+        "-o",
+        out.to_str().expect("a path a test can spell"),
+    ]);
+    assert_eq!(made.code, evan_cli::Code::Ok, "{}", made.err);
+    let by_command = std::fs::read(&out).expect("the file the command named");
+    let Answer::Bytes(by_module) = answer(
+        VERB_EDIT,
+        MOMENT_FIRST,
+        FLAG_BYTES,
+        &both("remove 0x19", &data),
+    ) else {
+        panic!("the module did not hand back a file");
+    };
+    assert_eq!(
+        by_command, by_module,
+        "two doors, one patch, two different files"
+    );
+    // The report the command printed describes those very bytes.
+    assert!(made.out.contains("(-12)"), "{}", made.out);
+}
+
 // ---- the real files ------------------------------------------------------------
 
 /// Every sample in the repository, through every verb.
@@ -395,6 +552,20 @@ fn every_sample_here_answers_every_verb() {
         assert!(
             document.contains("\"rewrite\":\"byte-exact\""),
             "{name}: {document}"
+        );
+        // And the claim an editor would rest on before it let a person save: that every record this
+        // build read writes back as the bytes it came from. The same sweep
+        // `crates/evan/tests/edit.rs` makes over all fourteen files, from the door a page uses.
+        let edited = run(
+            VERB_EDIT,
+            MOMENT_FIRST,
+            FLAG_JSON | FLAG_SELF_TEST,
+            &both("", &data),
+        );
+        assert!(edited.contains("\"ok\":true"), "{name}: {edited}");
+        assert!(
+            edited.contains("\"selfTest\":\"byte-exact\""),
+            "{name}: {edited}"
         );
     }
 }

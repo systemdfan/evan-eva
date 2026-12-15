@@ -21,13 +21,15 @@
 //! timing anyone can honestly show. See `docs/STATUS.md` for what is recovered and what is
 //! not.
 //!
-//! ## The five verbs
+//! ## The six verbs
 //!
 //! [`args::USAGE`] is the list, and `tests/cli.rs` checks that it matches what
-//! [`crate::parse`] accepts. The reason all five exist, rather than one `--verbose` switch:
+//! [`crate::parse`] accepts. The reason all six exist, rather than one `--verbose` switch:
 //! `check` is the one that says whether this build can be trusted with the file at all, and a
 //! command that reports its own doubts should not be the same command that draws a pretty
-//! picture.
+//! picture. The sixth, [`crate::args::Command::Edit`], is there for a different reason again: it
+//! is the only verb whose `--output` names a file of bytes rather than a file of report, which is
+//! why the parser refuses its change switches on the other five.
 //!
 //! ## Reading order
 //!
@@ -53,16 +55,20 @@ pub use check::Check;
 /// is the only way an exit code and an `"ok"` field keep meaning the same thing.
 pub use evan_view::check;
 
-/// The exit status, as the five numbers the usage page promises.
+/// The exit status, as the four numbers the usage page promises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     /// The command ran.
     Ok,
-    /// `check` found something.
+    /// `check`, or `edit`'s own claims, found something.
     Found,
-    /// The command line, or a moment past the end of the show.
+    /// The command line, a moment past the end of the show, or a patch this file would not take.
+    ///
+    /// One number for all three, because from where a person stands they are the same finding: the
+    /// file is fine and what was asked of it was not. A script that needs to know which of the three
+    /// it got should read the sentence, which names the switch, the moment or the patch line.
     Usage,
-    /// The file could not be read, or is not EVA.
+    /// A file this program was asked to read, or to write, and could not.
     Unreadable,
 }
 
@@ -104,9 +110,10 @@ impl Outcome {
         }
     }
 
-    /// A report that ran and found the file wanting. `check` reaches this; the other verbs
-    /// report what they found *inside* their own output instead, because a person asking for
-    /// a frame is not asking whether the frame is well-formed.
+    /// A report that ran and found the file wanting. `check` reaches it, and so does `edit` when its
+    /// patch did not leave the file it was meant to leave; the other verbs report what they found
+    /// *inside* their own output instead, because a person asking for a frame is not asking whether
+    /// the frame is well-formed.
     fn found(out: impl Into<String>) -> Self {
         Self {
             code: Code::Found,
@@ -168,10 +175,18 @@ pub fn run(args: &[&str]) -> Outcome {
 /// Runs one command. Split from [`run`] so a test can build a [`Command`] directly.
 fn act(command: &Command) -> Outcome {
     match verbs::run(command) {
+        // `edit` has already written what it was told to write: its `--output` is the patched file,
+        // and the verb wrote those bytes before it formatted the report, because the report says how
+        // many there were. Every other verb's `--output` is the report itself, which is what
+        // `write_out` writes.
+        Ok(report) if matches!(command, Command::Edit(_)) => Outcome::ok(report),
         Ok(report) if command.output().is_some() => write_out(command, &report),
         Ok(report) => Outcome::ok(report),
         Err(verbs::Refusal::Unreadable(why)) => Outcome::unreadable(why),
-        Err(verbs::Refusal::PastEnd(why)) => Outcome::usage(why),
+        // A patch that was read and refused, and a record that is not where the patch said one
+        // begins, are one finding to a person holding a command line: the file is fine and what was
+        // asked of it was not. They share the exit code, so they share the arm and the sentence.
+        Err(verbs::Refusal::PastEnd(why) | verbs::Refusal::BadPatch(why)) => Outcome::usage(why),
         Err(verbs::Refusal::Found(report)) => Outcome::found(report),
     }
 }
@@ -185,10 +200,9 @@ fn write_out(command: &Command, report: &str) -> Outcome {
     let path = command
         .output()
         .expect("only called when --output was given");
-    let bytes = report.len();
-    match std::fs::write(path, report) {
-        Ok(()) => Outcome::ok(format!("{} {bytes} bytes\n", path.display())),
-        Err(cause) => Outcome::unreadable(format!("cannot write {}: {cause}", path.display())),
+    match crate::write_bytes(path, report.as_bytes()) {
+        Ok(bytes) => Outcome::ok(format!("{} {bytes} bytes\n", path.display())),
+        Err(why) => Outcome::unreadable(why.to_string()),
     }
 }
 
@@ -212,6 +226,16 @@ pub enum Failure {
         /// What the walk said.
         cause: evan_format::Error,
     },
+    /// A file this program was asked to make and could not. Kept apart from [`Failure::Io`] because
+    /// the message a person needs is the other tense: one is "I could not look at it", this is "I
+    /// could not put it there", and the second one is worth more bytes - a patch that was refused
+    /// because the output could not be written is a patch that did not happen.
+    Writing {
+        /// What was to be written.
+        path: PathBuf,
+        /// What the operating system said.
+        cause: io::Error,
+    },
 }
 
 impl fmt::Display for Failure {
@@ -223,18 +247,61 @@ impl fmt::Display for Failure {
                 "{} is not a stream this reader can walk: {cause}",
                 path.display()
             ),
+            Self::Writing { path, cause } => write!(f, "cannot write {}: {cause}", path.display()),
         }
     }
 }
 
 impl std::error::Error for Failure {}
 
-/// Reads a file, the one place in this crate that touches a disk.
+/// Reads a file, the one place in this crate that reads a disk.
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, Failure> {
     std::fs::read(path).map_err(|cause| Failure::Io {
         path: path.to_path_buf(),
         cause,
     })
+}
+
+/// Reads a patch file.
+///
+/// A file of records is bytes and a file of changes is text, so this is the one read that insists on
+/// UTF-8. A patch that is not valid UTF-8 is refused as the unreadable file it is, and not patched
+/// from whatever the bytes could be coaxed into saying: a change nobody can read back is not a
+/// change.
+pub(crate) fn read_text(path: &Path) -> Result<String, Failure> {
+    let bytes = read(path)?;
+    String::from_utf8(bytes).map_err(|cause| Failure::Io {
+        path: path.to_path_buf(),
+        cause: io::Error::new(io::ErrorKind::InvalidData, cause.utf8_error()),
+    })
+}
+
+/// Reads a patch from standard input, which is what `--patch -` asks for.
+///
+/// The name of the thing that failed is `-`, which is what a person typed and what a shell calls it.
+pub(crate) fn read_stdin() -> Result<String, Failure> {
+    use std::io::Read as _;
+    let mut text = String::new();
+    io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|cause| Failure::Io {
+            path: PathBuf::from("-"),
+            cause,
+        })?;
+    Ok(text)
+}
+
+/// Writes bytes to a file, and says how many went.
+///
+/// Bytes and not a `&str`, because this is where a patched file is written and a patched file is not
+/// text: a report goes out through [`write_out`] and this is the other kind of thing.
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<usize, Failure> {
+    std::fs::write(path, bytes)
+        .map(|()| bytes.len())
+        .map_err(|cause| Failure::Writing {
+            path: path.to_path_buf(),
+            cause,
+        })
 }
 
 /// Reads a file, walks it, folds it into a scene, and hands all three to `f`.

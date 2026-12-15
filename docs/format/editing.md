@@ -130,8 +130,10 @@ as text rather than as a diff of the file.
 
 `evan edit --self-test` is the one-command version of the first sweep below: it patches
 every record with a copy of itself and requires the file back byte for byte, which is a
-fast answer to "is this file's framing as stable as this build assumes?" (The verb
-arrives with M5b; the sweep has been green since M5a.)
+fast answer to "is this file's framing as stable as this build assumes?" It writes
+nothing: `--self-test` refuses `-o`, because the file a self-test makes is the file it
+was given. `--json` carries the answer as `"selfTest":"byte-exact"`, which is the field
+a script sweeping a directory of files branches on.
 
 ## What a patch does not do
 
@@ -159,8 +161,9 @@ Four limits, and none of them is an oversight.
    drawing are all read *from* the bytes, so the only honest claim a patch can make is
    the one it does make: the result walks, and here is how. `evan_view::check::Check`
    over the result is the same check `evan check` runs, and `evan edit --report` is the
-   switch that runs it for you once the verb exists (M5b), which is where the two paths
-   meet.
+   switch that runs it over the bytes the patch made: the same lines, added to the edit's
+   own two lists, so a finding about the result moves the verdict and the exit code
+   exactly as it would have moved them before the patch.
 
 ## The patch as text
 
@@ -190,9 +193,48 @@ insert-after 0x0000000c 'X' 11 014000f000000000000000
 ```
 
 `evan_format::edit::spec::render` writes the canonical spelling of any patch, so a host
-that sent a sloppy one can read back the one that was applied. `evan edit` and the
-wasm module's sixth verb read and print this grammar rather than their own dialects —
-`docs/STATUS.md` has the milestone note for when each door grew it.
+that sent a sloppy one can read back the one that was applied. Both doors read and print
+this grammar rather than a dialect of their own.
+
+## Both doors, and what each one adds
+
+| | `evan edit` | the module's verb 5 |
+|---|---|---|
+| one change | `--remove 0x16`, or `--replace 0x10 --tag I --attr 4 --payload 014000f0` | the same words as a line: `replace 0x10 'I' 4 014000f0` |
+| several | `--patch FILE`, or `--patch -` for standard input | one buffer: the text, a `0x00`, the file |
+| every record, written over itself | `--self-test` | `1 << 9` |
+| `check` over the result | `--report` | ask verb 3 with the bytes you were handed |
+| the patched bytes | `-o FILE` | `1 << 8` |
+| the document | `--json` | `1 << 0` |
+
+The one-shot switches are not applied on their way past `main`: `spec::one` joins them
+into one line of the grammar above and hands it to the same parser, so `--replace 0x10
+--tag L --attr 4 --payload 014000f0` at a terminal and that line in a file cannot come
+to mean two different things. Two change switches on one command line are refused rather
+than merged, because which one was meant is not this program's to choose; two changes are
+a `--patch` file. A patch line is printable ASCII, which is why the module can split its
+one buffer at the first `0x00` - and why a file sent to verb 5 with no patch in front of
+it is refused by name instead of being read as one.
+
+`1 << 8` is the only way to get bytes out of the module, and it answers with the report
+instead of the file when the run's claims did not hold: bytes a report calls wrong are
+not a file to hand somebody. A self-test hands back no bytes at either door, for a second
+reason - the file it makes is the file it was given, and writing that back would look like
+a change.
+
+| exit | `evan edit` when |
+|---|---|
+| 0 | the patch applied, and every claim about the result held |
+| 1 | a claim about the result did not hold - the number `check` uses for the same finding |
+| 2 | the command line was refused, or the patch was read and refused: the file is fine and what was asked of it was not |
+| 3 | the file could not be read, or the patch file could not |
+
+`-o` writes before the verdict is formatted, so a run that exits 1 has still left a file.
+That is deliberate: the person who has to learn that the result is wrong is the person who
+wants to open it in a hex editor, and the report names the offset the claim is about. What
+this verb will not do is answer `-o` with a report - the one place in the program where
+`-o` does not mean "put the report there", and the reason the change switches are refused
+on the five verbs that have no bytes to hand back.
 
 ## Where this leaves the corpus
 
