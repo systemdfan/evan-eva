@@ -39,7 +39,7 @@ different readings of one file.
 | [`json`] | the same facts for a program: `file`, `dump`, `record`, `plan`, and the small `bytes`/`point` writers every document is built from |
 | [`svg`] | one moment as a drawing, in the format's own unit, with what is not recovered marked instead of guessed |
 | [`check`] | whether this build's own claims about the file came true, as a report and as a document |
-| [`edit`] | one patch as both doors report it: what was asked, what the bytes cost, what the result walks as, and what it leaves undecided |
+| [`edit`] | one patch as both doors report it: what was asked, what the bytes cost, what the result walks as, the way back it prints, and what it leaves undecided |
 
 ## Two rules
 
@@ -72,11 +72,12 @@ terminal detection, no drawing surface - every public function takes core types 
 everything else is in sixteenths, because that is the unit the file stores and the only one a reader
 of the drawing can check against the file.
 
-32 tests in `tests/` - 13 in `reports.rs`, which makes all three renderings of one plan and
-compares the counts, 8 in `check.rs`, which tests the claims against files, and 11 in `edit.rs`,
-which pins the one report a patch gets against the files it was made about - plus 15 unit tests
-inside the crate and 3 documented examples that are compiled and run. The corpus loop is in
-`reports.rs`: fourteen real files, drawn, reported and documented.
+38 tests in `tests/` - 13 in `reports.rs`, which makes all three renderings of one plan and
+compares the counts, 8 in `check.rs`, which tests the claims against files, and 17 in `edit.rs`,
+which pins the one report a patch gets against the files it was made about, the way back printed
+under it, and the two shapes of patch that have none - plus 15 unit tests inside the crate and 3
+documented examples that are compiled and run. The corpus loop is in `reports.rs`: fourteen real
+files, drawn, reported and documented.
 
 ## License
 

@@ -499,10 +499,58 @@ fn the_same_patch_at_a_terminal_and_in_a_module_is_the_same_file() {
     assert!(made.out.contains("(-12)"), "{}", made.out);
 }
 
+#[test]
+fn both_doors_print_the_same_way_back_for_the_same_run() {
+    // The undo is a line of the report, so it crosses the boundary like every other fact in it. A page
+    // that worked its own undo out in JavaScript would be a second undo rule, and the two would drift
+    // in the one place nobody thinks to check until somebody reaches for it in a panic.
+    let data = show();
+    let path = scratch("undo", "show.eva", &data);
+    let command = evan_cli::run(&[
+        "edit",
+        path.to_str().expect("a path a test can spell"),
+        "--remove",
+        "0x19",
+        "--json",
+    ]);
+    assert_eq!(command.code, evan_cli::Code::Ok, "{}", command.err);
+    let Answer::Text(document) = answer(
+        VERB_EDIT,
+        MOMENT_FIRST,
+        FLAG_JSON,
+        &both("remove 0x19", &data),
+    ) else {
+        panic!("a document was asked for and something else came back");
+    };
+    assert_eq!(
+        undo_field(&command.out),
+        undo_field(&document),
+        "two doors, one way back"
+    );
+    assert!(
+        undo_field(&command.out).starts_with("{\"patch\":\"insert-after 0x00000016 'L' 2"),
+        "{}",
+        command.out
+    );
+}
+
+/// The `"undo"` value of an edit document, cut out by the field that comes after it rather than
+/// parsed: a second reader of these documents would be a second thing to keep honest.
+fn undo_field(document: &str) -> &str {
+    let taken = document
+        .split_once("\"undo\":")
+        .and_then(|(_, rest)| rest.split_once(",\"written\":"));
+    match taken {
+        Some((value, _)) => value,
+        None => {
+            panic!("the way back belongs in the document, and `written` comes after it: {document}")
+        }
+    }
+}
+
 // ---- the real files ------------------------------------------------------------
 
-/// Every sample in the repository, through every verb.
-///
+/// Every sample in the repository, through every verb.///
 /// This is the same loop `crates/evan-cli/tests/cli.rs` runs, and it should agree with it: a
 /// file the command line can draw and a wasm host cannot, or the reverse, means one of the two
 /// is not going through the same code the other is.

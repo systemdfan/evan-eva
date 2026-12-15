@@ -745,6 +745,97 @@ fn an_edit_writes_a_file_and_says_what_happened_to_the_bytes() {
 }
 
 #[test]
+fn the_way_back_is_on_the_report_and_in_the_document() {
+    // The undo is not a switch of its own: it is part of what an edit reports, so both doors print it
+    // and neither can leave it out. This runs a change, takes the line the report printed, and hands it
+    // back through the same door - the whole reason the way back is spelled as patch text.
+    let path = written("undo", "show.eva", &show());
+    let cut = scratch("undo").join("shorter.eva");
+    let made = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--remove",
+        "0x19",
+        "-o",
+        cut.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    let line = made
+        .out
+        .lines()
+        .skip_while(|line| !line.starts_with("undo"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("the way back belongs on the report:\n{}", made.out))
+        .trim()
+        .to_string();
+    assert_eq!(
+        line, "insert-after 0x00000016 'L' 2 00000000000000a00000",
+        "the record comes back after the one it followed: {}",
+        made.out
+    );
+    let undo = written("undo", "undo.txt", line.as_bytes());
+    let back = scratch("undo").join("back.eva");
+    let undone = run_words(&[
+        "edit",
+        cut.to_str().expect("utf-8"),
+        "--patch",
+        undo.to_str().expect("utf-8"),
+        "-o",
+        back.to_str().expect("utf-8"),
+    ]);
+    assert_eq!(undone.code, Code::Ok, "{}", undone.err);
+    assert_eq!(
+        std::fs::read(&back).expect("the file the undo wrote"),
+        show(),
+        "the lines the report printed are the way back, byte for byte"
+    );
+    // And the same fact in the document a page reads, in the same spelling.
+    let machine = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--remove",
+        "0x19",
+        "--json",
+    ]);
+    assert!(
+        machine.out.contains(
+            "\"undo\":{\"patch\":\"insert-after 0x00000016 'L' 2 00000000000000a00000\\u000a\"}"
+        ),
+        "{}",
+        machine.out
+    );
+}
+
+#[test]
+fn a_run_whose_undo_the_format_cannot_express_still_exits_zero() {
+    // Taking out the file's first record is a change the plug-in reads back as a file; putting it back
+    // is the part the grammar cannot say. The patch is not the undo, so the refusal cannot decide the
+    // patch's exit code - it goes on the report as the kernel's own sentence and nowhere else.
+    let path = written("noundo", "show.eva", &show());
+    let made = run_words(&["edit", path.to_str().expect("utf-8"), "--remove", "0x0c"]);
+    assert_eq!(made.code, Code::Ok, "{}", made.err);
+    assert!(
+        made.out.contains("undo     none of its own: 0x0000000c"),
+        "{}",
+        made.out
+    );
+    assert!(made.out.contains("verdict  applied"), "{}", made.out);
+    let machine = run_words(&[
+        "edit",
+        path.to_str().expect("utf-8"),
+        "--remove",
+        "0x0c",
+        "--json",
+    ]);
+    assert!(
+        machine.out.contains("\"undo\":{\"why\":"),
+        "{}",
+        machine.out
+    );
+    assert!(machine.out.contains("\"ok\":true"), "{}", machine.out);
+}
+
+#[test]
 fn a_change_typed_as_switches_and_a_change_read_from_a_file_are_one_change() {
     // The whole reason the one-shot switches are joined into a line of the patch grammar instead of
     // being applied directly: two spellings of one change that produced two files would mean there

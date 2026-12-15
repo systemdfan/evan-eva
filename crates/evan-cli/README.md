@@ -70,12 +70,21 @@ read     as driver mode 0, with a container to attach objects to
 level    0x0100 declared
 patch    1 change, one record removed
          remove 0x0000004c
+undo     1 change, counted in the patched file
+         insert-after 0x00000040 'P' 0 64
 size     203 -> 200 bytes (-3)
 records  16 -> 15
 result   end of 15 records, 0 resynchronisation(s), 0 byte(s) past the terminator
 written  fixed.eva 200 bytes
 verdict  applied: the result walks, with the 15 record(s) the patch asked for
 ```
+
+There is no `--undo` switch, and the module has no flag bit for one either: the way back is part
+of what an edit reports, so both doors print it and neither can leave it out, and the offsets in it
+are counted in the file the patch made, not in the one that was read. Two shapes of patch have no
+undo - a removal of the file's first record, and two removals that followed one another - and when
+one of them happens the report says so in the kernel's own sentence and changes nothing else: the
+verdict and the exit code belong to the patch, and the patch applied.
 
 ## Exit codes
 
@@ -114,9 +123,10 @@ page still names every switch the parser reads, next to the verbs the parser rea
 ## Reading order
 
 `src/args.rs` for the command line, `src/lib.rs` for what running a command produces,
-`src/verbs.rs` for the five verbs. The claims `check` tests are not in this crate: they are
-`evan_view::check`, because a wasm host asking "should I believe this drawing?" needs the answer this
-verb gives, and two lists of claims - one per front door - had already drifted apart.
+`src/verbs.rs` for the six verbs and the two ways a run ends in a refusal. The claims
+`check` tests are not in this crate: they are `evan_view::check`, because a wasm host asking
+"should I believe this drawing?" needs the answer this verb gives, and two lists of claims -
+one per front door - had already drifted apart.
 
 ## Licence
 

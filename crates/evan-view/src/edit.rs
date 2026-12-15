@@ -10,16 +10,18 @@
 //! was clean in a terminal and refused in a page.
 //!
 //! ```text
-//! $ evan edit 9vae-00wara.eva --remove 0x20 --output fixed.eva
+//! $ evan edit 9vae-00wara.eva --remove 0x18 --output fixed.eva
 //! file     9vae-00wara.eva
 //! read     as driver mode 0, with a container to attach objects to
 //! level    0x0110 declared
 //! patch    1 change, one record removed
-//!          remove 0x00000020
-//! size     1242 -> 1230 bytes (-12)
+//!          remove 0x00000018
+//! undo     1 change, counted in the patched file
+//!          insert-after 0x00000012 'B' 4 00020100
+//! size     1242 -> 1236 bytes (-6)
 //! records  75 -> 74
 //! result   end of 74 records, 0 resynchronisation(s), 0 byte(s) past the terminator
-//! written  fixed.eva 1230 bytes
+//! written  fixed.eva 1236 bytes
 //! verdict  applied: the result walks, with the 74 record(s) the patch asked for
 //! ```
 //!
@@ -38,6 +40,20 @@
 //! many copy records sit downstream of a patch's insertions. It is a note and not a problem: the patch
 //! is well formed either way, and whether the file's own numbers still describe the picture is a
 //! question about the picture.
+//!
+//! # The way back, on the same screen
+//!
+//! A report prints the patch it applied *and* the patch that unsays it, because the second is the one an
+//! editor's host needs and the one nobody can reconstruct afterwards. [`evan_format::edit::invert`]
+//! counts it in the **patched** file's offsets, which have moved under any change that changed a
+//! record's length - which is exactly why it cannot be left to whoever holds the two files to diff
+//! them. The lines are [`spec::render`]'s spelling, so a host can hand them to either door and get the
+//! original bytes back, and they are a line of the report rather than a switch of their own, so a
+//! terminal and a page cannot disagree about what the undo of one run was.
+//!
+//! Two change lists have no undo of their own. The report says so in [`evan_format::edit::UndoError`]'s
+//! words and changes nothing else: the patch applied, the result walks, the exit code is the clean one.
+//! `docs/format/editing.md` states the two shapes and what an editor does instead.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -118,6 +134,28 @@ impl Written {
             ),
         }
     }
+}
+
+/// The way back from a patch, or the reason this one has none of its own.
+///
+/// An undo is kept as text rather than as a copy of the bytes, and that is the whole design of it: the
+/// lines are [`spec::render`]'s canonical spelling, counted in the file the patch made, so a report's
+/// `undo` can be handed straight back to `evan edit --patch` or to the module's `edit` verb and means
+/// one thing through either door. [`Claim`] is about the bytes that came out; this is about what it
+/// would cost to put the others back.
+///
+/// `Refused` is not a failed run. The patch was applied, the result walks, and the exit code is the one
+/// a clean edit gets: the change list is one of the two shapes `docs/format/editing.md` states - the
+/// file's first record taken out, or two records that followed one another - where the format has no
+/// way to say *and this one goes back here*, and inventing one at the last moment is worse than
+/// saying so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Undo {
+    /// The patch that turns [`Applied::patched`] back into the bytes it was made from, counted in
+    /// offsets of the patched file.
+    Back(String),
+    /// No patch of its own, in [`evan_format::edit::UndoError`]'s own words.
+    Refused(String),
 }
 
 /// What a run claimed about the file's own bytes.
@@ -214,6 +252,9 @@ pub struct Applied {
     /// Where each new record landed, in the order the walk meets them - the answer to the question an
     /// insertion actually invites, which is not "was it applied" but "where did mine go".
     pub inserted: Vec<usize>,
+    /// The way back, or why this patch has none of its own. `None` for `--self-test`, where the patch
+    /// was the file and the way back is the file it already has.
+    pub undo: Option<Undo>,
     /// Copy records downstream of an insertion, and the offset the count starts from.
     pub shifted: Option<Shifted>,
     /// What this run was claiming about the file's own bytes.
@@ -377,6 +418,17 @@ impl Applied {
             .filter_map(|one| record_at(before, one.offset()))
             .map(Record::end)
             .collect();
+        // The way back is worked out here rather than at the call sites, because both doors print it
+        // and a page that recomputed it in JavaScript would be a second undo - the same mistake
+        // `crate::check` was moved out of the command line to avoid. A `--self-test` is not asked: the
+        // patch it applied is the file itself, so the way back is the file it already has.
+        let undo = match ask {
+            Ask::Reproduce => None,
+            Ask::Change => Some(match spec::invert(data, changes) {
+                Ok(back) => Undo::Back(spec::render(&back)),
+                Err(why) => Undo::Refused(format!("{why}")),
+            }),
+        };
         Ok(Self {
             file: String::from(file),
             read,
@@ -407,6 +459,7 @@ impl Applied {
             resyncs_after,
             trailing_after,
             inserted,
+            undo,
             shifted: Shifted::measured(before, changes),
             claim,
         })
@@ -525,24 +578,24 @@ impl Applied {
             }
         }
         let _ = writeln!(out, "patch    {}", self.changes());
-        for line in self.patch.lines().take(PATCH_LINES_SHOWN) {
-            let _ = writeln!(out, "         {line}");
-        }
-        let hidden = self.patch.lines().count().saturating_sub(PATCH_LINES_SHOWN);
-        if hidden > 0 {
-            // The lines a person did not ask for are counted rather than printed, because a report
-            // you have to scroll past is not a report - and `--json` has all of them, which is where
-            // anyone who wants the whole patch was always going to look.
-            let _ = writeln!(
-                out,
-                "         ... {hidden} more: --json has every line of the patch"
-            );
-        }
+        Self::spell(&mut out, &self.patch);
         for offset in &self.inserted {
             let _ = writeln!(
                 out,
                 "new      0x{offset:08x}, where the record it follows ends"
             );
+        }
+        // The way back is on the screen beside the patch, because that is the pair an editor's host is
+        // reading: what reached the file, and what it would take to unsay it.
+        match &self.undo {
+            None => {}
+            Some(Undo::Refused(why)) => {
+                let _ = writeln!(out, "undo     none of its own: {why}");
+            }
+            Some(Undo::Back(back)) => {
+                let _ = writeln!(out, "undo     {}", Self::undone(back.lines().count()));
+                Self::spell(&mut out, back);
+            }
         }
         let _ = writeln!(
             out,
@@ -691,6 +744,20 @@ impl Applied {
                 )
             })
         );
+        let _ = write!(
+            out,
+            "\"undo\":{},",
+            self.undo.as_ref().map_or("null".to_string(), |undo| {
+                match undo {
+                    Undo::Back(back) => {
+                        format!("{{\"patch\":{}}}", json::bytes(back.as_bytes()))
+                    }
+                    Undo::Refused(why) => {
+                        format!("{{\"why\":{}}}", json::bytes(why.as_bytes()))
+                    }
+                }
+            })
+        );
         let _ = write!(out, "\"written\":{},", written.json());
         let _ = write!(
             out,
@@ -732,6 +799,36 @@ impl Applied {
                 "{count} changes, {added} record(s) added and {removed} removed, applied in the \
                  file's own order"
             ),
+        }
+    }
+
+    /// The lines of a patch under the line that counts them, first screen only.
+    ///
+    /// [`PATCH_LINES_SHOWN`] exists to keep a three-thousand-line patch from burying the verdict, and
+    /// the undo of a big patch is exactly as long as the patch it undoes, so both are spelled here.
+    fn spell(out: &mut String, patch: &str) {
+        for line in patch.lines().take(PATCH_LINES_SHOWN) {
+            let _ = writeln!(out, "         {line}");
+        }
+        let hidden = patch.lines().count().saturating_sub(PATCH_LINES_SHOWN);
+        if hidden > 0 {
+            // The lines a person did not ask for are counted rather than printed, because a report
+            // you have to scroll past is not a report - and `--json` has all of them, which is where
+            // anyone who wants the whole of either block was always going to look. It says "every
+            // line" and not "every line of the patch" because this function prints the tail of the
+            // undo as well, and a sentence that only fits one of the two blocks would be a claim
+            // about the wrong one half of the time.
+            let _ = writeln!(out, "         ... {hidden} more: --json has every line");
+        }
+    }
+
+    /// The undo line: how many changes it takes, and the one fact that makes an undo worth reading -
+    /// that its offsets are counted in the file the patch made, not in the one it started from.
+    fn undone(changes: usize) -> String {
+        match changes {
+            0 => "nothing at all, because the patch changed nothing".to_string(),
+            1 => "1 change, counted in the patched file".to_string(),
+            count => format!("{count} changes, counted in the patched file"),
         }
     }
 

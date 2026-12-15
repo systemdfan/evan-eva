@@ -7,8 +7,9 @@ because it is the same framing the plug-in reads (`docs/format/framing.md`), and
 constraint is what this page describes, what `crates/evan/src/edit.rs` implements and
 what `crates/evan/tests/edit.rs` pins on all fourteen samples.
 
-The rule is `evan_format::edit`: `(bytes, changes) -> bytes`, one function, no side
-effects. `evan edit` and the wasm module's sixth verb are both thin wrappers over it,
+The rule is `evan_format::edit`: `(bytes, changes) -> bytes`, no side effects, and the
+same module turns that around as `(bytes, changes) -> changes` so a host can undo what it
+applied. `evan edit` and the wasm module's sixth verb are both thin wrappers over them,
 and neither has a rule of its own — the same reason `check` is in `evan_view`
 (`docs/STATUS.md`, "One reading, spelled once").
 
@@ -79,8 +80,12 @@ The order matters, because the first refusal a person sees is the one they get t
    anything is written. An offset that names no record is `NotARecord`, even when it is
    a legal byte in the middle of a blob — a change that silently did nothing is worse
    than one refused.
-2. **Does any record get two changes?** `Overlap`. Two changes on one offset is
-   whichever one the writer did not mean.
+2. **Does any record get two of the same kind of change?** `Overlap`. One change may
+   *write* a record and one may *add a record behind it* — an object record with its
+   style after it is how EVA spells "and this one is red", so the pair is the format's own
+   idiom and the shape an undo of "change this record and delete the one after it" arrives
+   in. Two that write it, two that follow it, or a record both removed and followed are a
+   patch that only the order of its lines could settle, and a patch has no line order.
 3. **Is each new payload the length its own tag and attribute promise**
    (`dispatcher:74-153`)? The table for every tag but one; for `'b'` the inline header,
    which is the one length the table does not know.
@@ -102,7 +107,7 @@ in either door.
 |---|---|
 | `Format` | the bytes never walked, so there is nothing to change. The framing's own refusal, passed through |
 | `NotARecord` | an offset the walk did not stop at — a header byte, a byte inside a payload, a byte past the end |
-| `Overlap` | two changes naming one record |
+| `Overlap` | two changes that both write one record, two that both add a record after it, or a record removed and another added behind it. A record written once and followed once is not a refusal |
 | `WrongLength` | a payload that disagrees with the framing table's row for its tag and attribute |
 | `WrongEmbeddedSize` | a `'b`' payload whose inline `size` does not describe the bytes after it. `claimed` is the number in the header and `found` the number that was there, and the equality is exact: the walk's body for `'b`' is the marker, the size and *exactly* `size` bytes (`dispatcher:118-153`) |
 | `NotEmbedded` | a `'b`' body that does not begin with `ff ff 'N' 00` |
@@ -116,7 +121,13 @@ met, so `--remove 0x20` before `--insert-after 0x16` is the same patch in the ot
 order. Offsets in a patch are always offsets *in the file as it was read*: a patch
 never refers to a position in the result, because the result is what the patch is for.
 
-## Undo, and the one record it will not undo
+One offset may carry two lines, and this section survives it: `replace 0x16` and
+`insert-after 0x16` in either order writes that record and hangs the new one behind it,
+because the two lines do different things and neither has to know about the other. What
+would break the rule is two lines doing the *same* thing at one offset, which is why
+`Overlap` refuses exactly that.
+
+## Undo, and the two patches that have none
 
 `insert-after` and then `remove` is always the identity. `remove` and then
 `insert-after` is the identity for every record except a file's **first**: with it gone
@@ -124,9 +135,55 @@ there is no earlier record to name, so the bytes come back *after* what is now f
 The result is a legal file — `apply` checks that, and only that — with two records the
 other way round.
 
-That is the whole reason a repair tool wants the bytes it removed kept next to the
-patch, which is what an undo stack does anyway. It is also why a patch is worth keeping
-as text rather than as a diff of the file.
+`edit::invert` is that reasoning turned around: `(bytes, patch) -> patch`, a patch for
+the *changed* file that writes back what was in it. It is worked out from the original
+bytes and the change list rather than by diffing two files, because a patch that changed
+one record's length moved every byte behind it and a diff would have to decide which
+records moved and which were written over. Here nothing has to be decided: the change
+list already says which record was touched, and the original bytes still hold what was
+in it.
+
+Two shapes of patch have no undo, and they are the same reason twice — the format's only
+way to put a record back is *after a record that is in the file now*, and one change may
+write a record once:
+
+| refusal | when |
+|---|---|
+| `FirstRecord` | the patch removed the file's first record, and nothing is left in front of it to name |
+| `AdjacentRemovals` | the patch removed two records that followed one another, so both copies would come back after the same surviving record |
+
+A run of removals is undone one step at a time, earliest first: every single removal has
+an undo, and the earliest one names a record that no later removal moved. That is a
+recipe and not a function, because the undo of a pair is *not* the union of the undos of
+its halves — those are counted in different files. `tests/edit.rs` runs the sequence. It
+is also why a repair tool keeps the bytes it removed next to the patch, which is the undo
+that never fails.
+
+Two more things about a round trip are pinned rather than assumed:
+
+* **The padding between records is the file's, not the record's.** `apply` copies the
+  `0x00` bytes the walk dropped between two records *before* the record they were in
+  front of, so a record that comes back lands in front of the padding that used to be
+  behind it. The records come back identical and in order; the padding has moved. No file
+  in the corpus has a resynchronisation byte, which is why every corpus round trip is
+  byte-exact and why the test that hand-writes one asserts the weaker thing.
+* **An undo naming a byte the changed file's walk does not stop at is a bug, not a
+  refusal to argue with.** `invert` runs `apply` first — a patch that never applied has
+  no changed file for an undo to name offsets in — and then checks every offset it
+  counted against the walk of the bytes that came out, before handing anything over.
+
+Neither door has an undo switch, and the module has no flag bit for one: the way back is a
+line of the report every edit already prints. `undo` says how many changes it holds and that
+their offsets are counted in the patched file, and the lines themselves come under it in the
+canonical spelling; the document carries the same facts as an `undo` field holding either a
+`patch`, or a `why` with the kernel's own sentence when the format cannot say the way back,
+or `null` for a self-test, which changed no file. A refusal belongs to the change list and
+not to the patch, so it moves neither the `problems` a report lists nor the exit code: taking
+out a file's first record applied, walked and exited 0 while saying the way back was none of
+its own. One spelling for two doors is the whole reason this is a line of a report rather than
+a seventh verb: a page that worked its undo out in JavaScript would be a second undo rule, and
+the two would drift in the one place nobody thinks to check until somebody reaches for the way
+back in a panic.
 
 `evan edit --self-test` is the one-command version of the first sweep below: it patches
 every record with a copy of itself and requires the file back byte for byte, which is a
@@ -146,7 +203,8 @@ Four limits, and none of them is an oversight.
    a guess about what the dispatcher counts, and for `'D`' tails that guess is still
    open work (`Needs::CommandMeaning`), so the kernel splices and says so. An editor
    that inserts an object has to decide whether the file's own numbers still describe
-   the picture it means, and that is a scene-level question — M5c, not this page.
+   the picture it means, and that is a question about scenes,
+   not about framing.
 2. **It does not know levels.** Nothing in the framing table or the splice depends on
    the level byte, so a patch applies the same way at `0x0100` and `0x0110`. What the
    bytes *mean* does depend on it — an `'R`' swaps its two indices across that line —
@@ -238,7 +296,7 @@ on the five verbs that have no bytes to hand back.
 
 ## Where this leaves the corpus
 
-`crates/evan/tests/edit.rs` runs three sweeps over all fourteen files, and they are the
+`crates/evan/tests/edit.rs` runs six sweeps over all fourteen files, and they are the
 part of the test suite that could have found a real problem rather than a bug:
 
 | sweep | over | result |
@@ -246,7 +304,11 @@ part of the test suite that could have found a real problem rather than a bug:
 | replace every record with a byte-exact copy of itself | 8 539 records | 14 of 14 files come back byte for byte |
 | remove each record in turn | 8 539 removals | every result walks, one record short, `size` bytes shorter |
 | insert `'X`' (attribute 11) after every record | 8 539 insertions | every result walks, one record longer, 13 bytes longer, the new record at the old one's end |
+| `invert` the removal of each record but the first | 8 525 round trips | every one names the record its copy followed, and the file comes back byte for byte |
+| `invert` two removals with one record between them | 8 497 pairs | one patch of two changes, and the file comes back byte for byte |
+| `invert` a removal, a shorter replacement and an insertion together | 8 497 triplets | every offset behind the first change has moved twice, and the file comes back byte for byte |
 
 Those files include a 3 087-record 1990s production file, 280 inline resources,
 resynchronisation bytes and trailers, so the sweeps are the closest thing this project
-has to a proof that a splice is a splice.
+has to a proof that a splice is a splice — and that the offsets an undo names are the
+ones the changed file counts.

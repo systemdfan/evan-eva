@@ -12,7 +12,7 @@ independent implementation and is not affiliated with or endorsed with Sharp.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
-# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 229905 bytes
+# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 236962 bytes
 ```
 
 A whole host in fifteen lines, run against a real build of the module:
@@ -106,6 +106,25 @@ when the run's own claims did not hold: bytes the report calls wrong are not a f
 visitor. A self-test never answers with bytes at all, because the file it makes is the file it was
 given.
 
+An edit's answer carries the way back with it - the report's `undo` line, the document's `undo` field
+- and there is no flag for it and no seventh verb, because it is a fact about the change list rather
+than something extra to ask for. It is spelled as patch text, so an undo button is one more call at
+this verb, over the bytes the page holds now:
+
+```js
+const asked = patch(file, 'remove 0x19');
+const made = JSON.parse(new TextDecoder().decode(call(5, -1, 1, asked)));    // the document
+const back = call(5, -1, 1 << 8, patch(patched, made.undo.patch));           // `file`, again
+```
+
+`patched` there is the file from the snippet above, and `smoke.mjs` makes exactly this call over all
+14 samples and compares what comes back with the bytes it started with. The offsets in an undo are
+counted in the patched file, not in the one that went in, which is the one thing a page cannot work
+out for itself: a change that altered a record's length moved every byte behind it. A patch the
+format has no undo for answers `undo` as a `why` holding the kernel's sentence, and a self-test
+answers it as `null`, because it changed no file - and neither moves `"ok"`, since the patch applied
+and the result walks either way.
+
 Four differences from the command line are deliberate, and each is checked by `smoke.mjs`:
 
 - `check` answers with its document whether or not `--json` was sent. A host asking whether to
@@ -129,18 +148,21 @@ build script checks are one rule and not two.
 
 ## What was checked, and by what
 
-- `tests/abi.rs` — 22 tests over the meanings of the numbers, calling `run` directly with bytes
+- `tests/abi.rs` — 23 tests over the meanings of the numbers, calling `run` directly with bytes
   in a slice. It also asserts `evan_wasm::DEFAULT_LEVEL == evan_cli::DEFAULT_LEVEL`, which is the
   only reason two crates that never link each other cannot drift apart on how to read a file
-  that never declared a level. One of the 22 runs the same patch through `evan_cli::run` and through
+  that never declared a level. One of the 23 runs the same patch through `evan_cli::run` and through
   `answer` and compares the two files byte for byte, which is the whole reason the boundary has one
   grammar rather than one per door.
-- `smoke.mjs` — 56 checks per file through the exported boundary against a real `--profile wasm`
+- `smoke.mjs` — 64 checks per file through the exported boundary against a real `--profile wasm`
   module: that a pointer this module handed out can be written from outside, that a length asked for
   with no buffer is the length that comes back, that every verb answers, that all 14 samples in the
   repository answer `check` with `"ok":true` and `"rewrite":"byte-exact"`, and that the sixth verb's
   `1 << 8` answer is byte-identical to a file the script cut itself out of the sample using only the
-  offsets the module's own `dump` reported. It takes a module and a file, so any file can be asked.
+  offsets the module's own `dump` reported. It also takes the way back the sixth verb's document
+  printed, hands it to the same verb over the patched bytes, and expects the file it started with -
+  which is the check a page with an undo button would fail. It takes a module and a file, so any
+  file can be asked.
 
   ```sh
   node crates/evan-wasm/smoke.mjs                       # the module and sample it expects
@@ -157,10 +179,10 @@ module depends on functions it cannot check exist. So every call starts from the
 no state here to leak, and a page can draw a hundred frames without owning anything between two
 of them.
 
-The module is 229905 bytes at `--profile wasm`, and that profile is a measurement rather than a
+The module is 236962 bytes at `--profile wasm`, and that profile is a measurement rather than a
 default: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` was tried at `opt-level` of
-`z`, `s`, `2` and `3` against plain `--release`, and gave 261903, 257840, 229905 and 234296 against
-the 260425 plain `--release` gives. `opt-level = 2` is the smallest of the five and `z` is the
+`z`, `s`, `2` and `3` against plain `--release`, and gave 269278, 266146, 236962 and 241162 against
+the 266774 plain `--release` gives. `opt-level = 2` is the smallest of the five and `z` is the
 biggest, which is what it looks like when the bytes are `std`'s formatting and panic paths doing the
 same work through different intrinsics rather than linkage. So the way to shrink the file further
 is to feed less formatting into it, and `docs/STATUS.md` keeps that as open work with these numbers
@@ -168,9 +190,11 @@ in it. Each of those five was measured after deleting the artifact and checking 
 status: an earlier record here had `s` winning because a failed build had left the previous `.wasm`
 in place, and three identical sizes in a row was that failure rather than a finding. The same five
 builds before the edit verb was added were 215239, 208275, 183281 and 187659 against 209570 - the
-whole patch grammar, the splice and the report it prints cost about 47 000 bytes, which is a great
-deal to buy a sixth verb, and the reason `docs/STATUS.md` lists the module's size as open work rather
-than as done.
+whole patch grammar, the splice and the report it prints cost about 47 000 bytes - and the five
+taken again after the way back was written into that report cost 7 057 more - a tenth of what the
+grammar itself cost, which is what it looks like when the counting is arithmetic and only one more
+line of text is formatted. That whole sum is why `docs/STATUS.md` lists the
+module's size as open work rather than as done.
 
 ## Reading order
 

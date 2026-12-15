@@ -37,8 +37,10 @@ const FLAG_BYTES = 1 << 8;
 const FLAG_SELF_TEST = 1 << 9;
 
 const failures = [];
+let checks = 0;
 
 function expect(what, held, detail) {
+  checks += 1;
   if (held) {
     console.log(`ok    ${what}`);
     return;
@@ -154,7 +156,9 @@ function ask({ exports, file }) {
     // The two shapes of an edit's answer, both read out of the buffer the patch and the file share.
     [VERB_EDIT, 0, MOMENT_FIRST, t => t.includes('patch    1 change') && t.includes('written  nothing'), 'the edit report, saying where the bytes did not go'],
     [VERB_EDIT, FLAG_JSON, MOMENT_FIRST, t => doc(t)?.verb === 'edit' && doc(t).ok === true && doc(t).changes === 1, 'the edit document, with the change counted'],
-    [VERB_EDIT, FLAG_SELF_TEST | FLAG_JSON, MOMENT_FIRST, t => doc(t)?.selfTest === 'byte-exact' && doc(t).ok === true, 'the self-test, over every record in the file'],
+    [VERB_EDIT, 0, MOMENT_FIRST, t => /^undo     1 change, counted in the patched file$/m.test(t), 'the edit report, with the way back counted beside the patch'],
+    [VERB_EDIT, FLAG_JSON, MOMENT_FIRST, t => String(doc(t)?.undo?.patch ?? '').startsWith('insert-after '), 'the edit document, with the way back as a patch'],
+    [VERB_EDIT, FLAG_SELF_TEST | FLAG_JSON, MOMENT_FIRST, t => doc(t)?.selfTest === 'byte-exact' && doc(t).ok === true && doc(t).undo === null, 'the self-test, over every record in the file, with no undo to print'],
   ];
 
   // One patch for the edit cases to hold against: the last record in the file, taken out. Any record
@@ -220,6 +224,18 @@ function ask({ exports, file }) {
     const again = doc(new TextDecoder().decode(run(3, FLAG_JSON, MOMENT_FIRST, patched).answer));
     expect('what came back is a file the module can check', again?.ok === true, new TextDecoder().decode(run(3, FLAG_JSON, MOMENT_FIRST, patched).answer).slice(0, 220));
 
+    // The way back, taken out of the module's own document and run through the same verb on the bytes
+    // the module just handed over. This is exactly what a page with an undo button will do, and it is
+    // the one thing a host cannot work out for itself: the patch's offsets are counted in the file it
+    // now holds, not in the one it started with, and a change that altered a record's length moved
+    // every byte behind it.
+    const undoPatch = String(doc(new TextDecoder().decode(run(VERB_EDIT, FLAG_JSON, MOMENT_FIRST, withPatch(patch, file)).answer))?.undo?.patch ?? '');
+    expect('the document says how to put the record back', undoPatch.startsWith('insert-after '), undoPatch.slice(0, 120));
+    if (undoPatch.length > 0) {
+      const back = run(VERB_EDIT, FLAG_BYTES, MOMENT_FIRST, withPatch(undoPatch, patched));
+      expect('the way back through the same verb returns the file it started from', equal(back.answer, file), `first difference at ${firstDifference(back.answer, file)} of ${file.length}`);
+    }
+
     // A host that asked for bytes *and* a self-test gets a document, because the file a self-test
     // makes is the file it was given and handing it back would let a page write a file over itself
     // while believing it had changed something. The two flags are checked in the module's tests; this
@@ -256,10 +272,13 @@ function firstDifference(left, right) {
 try {
   ask(await load());
   if (failures.length > 0) {
-    console.error(`\n${failures.length} of the module's answers were not what they should be`);
+    console.error(`\n${failures.length} of the ${checks} answers were not what they should be`);
     process.exitCode = 1;
   } else {
-    console.log(`\n${MODULE}\n${SAMPLE}\nanswered every question it was asked`);
+    // The count is printed rather than written into the documentation, because a page that says "the
+    // module was asked 56 questions" and a script that asks 58 are the same kind of drift every other
+    // number in this project is a correction of.
+    console.log(`\n${MODULE}\n${SAMPLE}\nanswered all ${checks} questions it was asked`);
   }
 } catch (cause) {
   console.error(cause instanceof Error ? cause.message : String(cause));

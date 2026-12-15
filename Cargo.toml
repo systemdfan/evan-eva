@@ -56,9 +56,11 @@ too_many_lines = "allow"
 # One profile for the wasm module, and the numbers it was chosen on. `evan-wasm` is built with
 # `--profile wasm`, not with `--release`. The same four `opt-level`s were measured over the whole
 # crate set - `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` - against plain `--release`, and
-# with the sixth verb in the module the artifact came out 229905 bytes at `2`, 234296 at `3`, 257840
-# at `s`, 261903 at `z` and 260425 at plain `--release`. The same five builds before the edit path
-# gave 183281, 187659, 208275, 215239 and 209570. `opt-level = 2` is therefore the one kept: the flag
+# with the undo in the report the artifact came out 236962 bytes at `2`, 241162 at `3`, 266146 at
+# `s`, 269278 at `z` and 266774 at plain `--release`. With the sixth verb and no undo the same five
+# builds gave 229905, 234296, 257840, 261903 and 260425, and before the edit path at all they gave
+# 183281, 187659, 208275, 215239 and 209570: one patch grammar cost 47 KiB, and working out the way
+# back and printing it costs 7 057 of them. `opt-level = 2` is therefore the one kept: the flag
 # that optimises for speed makes the smallest file, and the two that optimise for size make larger
 # ones, which is what `std`'s formatting machinery doing the same work with different intrinsics
 # looks like.

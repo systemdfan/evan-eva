@@ -68,6 +68,18 @@
 //! A repair tool that drops a leading `'V'` record therefore wants the bytes it removed kept
 //! alongside the patch, which is what an undo stack does anyway.
 //!
+//! # Undo is a second patch
+//!
+//! [`invert`] turns a patch back into the patch that takes the result off again, which is what
+//! lets an editor show, log or send an undo instead of keeping a copy of every file it touched.
+//! Two shapes have no undo, and both are the same reason: the format's only way to put a record
+//! back is *after a record that is in the file now*, and one change may name one record once. A
+//! file's first record has nothing in front of it to name, and two records removed one after the
+//! other both want the same record behind them. Everything else undoes exactly, including a
+//! removal that shifts every offset behind it - which is the part worth testing rather than
+//! reasoning about, so the sweeps in `crates/evan/tests/edit.rs` run the round trip over every
+//! record of all fourteen files.
+//!
 //! # A splice does not renumber
 //!
 //! A record that copies an object names its source by 1-based position in a type list
@@ -84,6 +96,7 @@
 
 pub mod spec;
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::error::Error;
@@ -91,9 +104,13 @@ use crate::framing::{payload_length, Record, Stream, EMBEDDED_MAGIC, LOWERCASE, 
 
 /// One change to one record's place in a file.
 ///
-/// Each variant names the offset of a record the walk reached, and only one change may name a
-/// given offset: `Replace` already says "this instead of that", and a `Remove` beside an
-/// `InsertAfter` at the same offset is two ways of asking for one of them.
+/// Each variant names the offset of a record the walk reached. One change may *write* that record -
+/// `Remove` or `Replace` - and one may add a record behind it, and those two together are the same
+/// act twice described: an object record with a style record after it is how EVA spells "and this
+/// one is red", so a patch that does both at once is the format's own idiom rather than a corner
+/// case. Refused is a pair that the order of the lines would have to settle: two changes that both
+/// write the record, two that both follow it, and a `Remove` beside an `InsertAfter`, because a
+/// record that is gone is not a record to hang a new one behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change<'a> {
     /// Puts a new record between the one at `at` and whatever followed it.
@@ -186,7 +203,12 @@ pub enum EditError {
         /// How many records the walk reached.
         records: usize,
     },
-    /// Two changes named the same record.
+    /// Two changes asked for the same thing at one record.
+    ///
+    /// One change may write a record and one may add a record after it; what is refused is the pair
+    /// that only the order of the lines could settle - two that write it, two that follow it, or a
+    /// record both removed and followed. A patch whose line order matters is not the patch
+    /// `docs/format/editing.md` describes.
     Overlap {
         /// The offset both of them named.
         offset: usize,
@@ -267,9 +289,11 @@ impl core::fmt::Display for EditError {
                 "0x{offset:08x} is not a record: records begin at 0x{records_from:08x} and there \
                  are {records} of them"
             ),
-            EditError::Overlap { offset } => {
-                write!(out, "two changes name the record at 0x{offset:08x}")
-            }
+            EditError::Overlap { offset } => write!(
+                out,
+                "0x{offset:08x} has two changes writing it, two adding a record after it, or a \
+                 record removed and another added behind it"
+            ),
             EditError::WrongLength {
                 tag,
                 attr,
@@ -306,6 +330,73 @@ impl core::fmt::Display for EditError {
 impl From<Error> for EditError {
     fn from(cause: Error) -> Self {
         EditError::Format(cause)
+    }
+}
+
+/// Why a patch has no undo, or why the undo it has cannot be applied.
+///
+/// The two variants that are not [`UndoError::Patch`] are the two shapes of patch this format
+/// cannot turn back into what it was, and they are named apart because the answers a caller gives
+/// are different: an editor that meets [`UndoError::FirstRecord`] keeps the bytes it read, which is
+/// the undo that never fails, and one that meets [`UndoError::AdjacentRemovals`] can offer the
+/// removals one at a time and say which of them it cannot take back together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UndoError {
+    /// The patch itself was refused, so there is no changed file for an undo to name offsets in.
+    Patch(EditError),
+    /// The patch removed the file's first record, and nothing is left in front of it to name.
+    FirstRecord {
+        /// The record that went away, in the file before the patch.
+        offset: usize,
+    },
+    /// The patch removed two records that followed one another.
+    ///
+    /// Both copies would have to come back after the same surviving record, and [`apply`] refuses
+    /// one offset named twice - not out of caution, but because it would then have to read the
+    /// patch's own lines in order to know which copy went first, and a patch whose line order
+    /// matters is not the patch `docs/format/editing.md` describes.
+    AdjacentRemovals {
+        /// The later of the two removed records, in the file before the patch.
+        offset: usize,
+        /// The record both copies would name, the last one before them that the patch left alone.
+        after: usize,
+    },
+    /// The undo named a byte that the changed file's own walk does not stop at.
+    ///
+    /// [`invert`] works this out from the original bytes and the copy order [`apply`] uses, and the
+    /// two agree because a record's length is fixed by its tag and attribute. When they do not
+    /// agree, the file is telling this module something the framing notes do not have yet, and the
+    /// honest answer is to refuse rather than to hand back a patch that fails later.
+    NotInChangedFile {
+        /// The offset the undo named.
+        offset: usize,
+        /// The records the changed file walked to.
+        records: usize,
+    },
+}
+
+impl core::fmt::Display for UndoError {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            // The kernel's sentence, unchanged: a refused patch is refused for the same reason
+            // whoever asks about it later would hear it.
+            Self::Patch(cause) => cause.fmt(out),
+            Self::FirstRecord { offset } => write!(
+                out,
+                "0x{offset:08x} is the file's first record, and a record comes back after the one \
+                 in front of it"
+            ),
+            Self::AdjacentRemovals { offset, after } => write!(
+                out,
+                "0x{offset:08x} and the record before it were both removed, and both would come \
+                 back after 0x{after:08x}, which one change can name once"
+            ),
+            Self::NotInChangedFile { offset, records } => write!(
+                out,
+                "0x{offset:08x} is not a record of the changed file, which walked to {records} of \
+                 them"
+            ),
+        }
     }
 }
 
@@ -402,31 +493,7 @@ pub fn record_at<'s, 'a>(stream: &'s Stream<'a>, offset: usize) -> Option<&'s Re
 /// [`apply`] checks only that it is one.
 pub fn apply(data: &[u8], changes: &[Change<'_>]) -> Result<Vec<u8>, EditError> {
     let stream = crate::parse(data).map_err(EditError::Format)?;
-    for change in changes {
-        // Checked here rather than noticed later by not matching any record: a patch that names a
-        // byte in the middle of a payload would otherwise be applied as the empty patch, and the
-        // caller would get back the file they sent with no explanation. The terminator is not a
-        // record, which is why naming it says `NotARecord` - a file's end is not one of its
-        // records, and closing a file needs no change to it.
-        if record_at(&stream, change.offset()).is_none() {
-            return Err(EditError::NotARecord {
-                offset: change.offset(),
-                records_from: stream.header.first_record_offset(),
-                records: stream.records().len(),
-            });
-        }
-        let doubled = changes
-            .iter()
-            .any(|other| other.offset() == change.offset())
-            && changes
-                .iter()
-                .any(|other| !core::ptr::eq(other, change) && other.offset() == change.offset());
-        if doubled {
-            return Err(EditError::Overlap {
-                offset: change.offset(),
-            });
-        }
-    }
+    check_patch(&stream, changes)?;
     // The walk is over records in offset order, so a patch needs no ordering of its own:
     // `--remove 0x20 --insert-after 0x16` and the other way round are the same patch, because each
     // change is matched where its record is met rather than in the sequence it was typed.
@@ -440,39 +507,40 @@ pub fn apply(data: &[u8], changes: &[Change<'_>]) -> Result<Vec<u8>, EditError> 
         // resynchronise (dispatcher:77-88) - belongs to the file, so it goes across untouched.
         out.extend_from_slice(&data[cursor..record.offset]);
         cursor = record.end();
-        // `by_offset` has already refused an offset that names no record and a record named twice,
-        // so this finds at most one change and finds it whenever one was written for this record.
-        let named = changes
-            .iter()
-            .find(|change| change.offset() == record.offset);
-        match named {
+        // `check_patch` has already refused an offset that names no record, a record two changes
+        // wrote, and a record two changes followed, so there is at most one of each to find here.
+        let (write, follows) = at(changes, record.offset);
+        match write {
             None => out.extend_from_slice(&data[record.offset..record.end()]),
-            Some(Change::Remove { .. }) => {}
+            // A removal writes nothing. An `InsertAfter` reaching this arm cannot happen - a record
+            // that is gone is not a record to insert behind, which is what `check_patch` refuses -
+            // and is written rather than left to an `_`, so a future change here has to look at it.
+            Some(Change::Remove { .. } | Change::InsertAfter { .. }) => {}
             Some(Change::Replace {
-                at: _,
                 tag,
                 attr,
                 body,
+                at: _,
             }) => {
                 check_body(*tag, *attr, body)?;
                 out.push(*tag);
                 out.push(*attr);
                 out.extend_from_slice(body);
             }
-            Some(Change::InsertAfter {
-                at: _,
-                tag,
-                attr,
-                body,
-            }) => {
-                // The record being followed is copied first, so the new one lands after it and the
-                // terminator can never be what the insertion pushed aside.
-                out.extend_from_slice(&data[record.offset..record.end()]);
-                check_body(*tag, *attr, body)?;
-                out.push(*tag);
-                out.push(*attr);
-                out.extend_from_slice(body);
-            }
+        }
+        if let Some(Change::InsertAfter {
+            at: _,
+            tag,
+            attr,
+            body,
+        }) = follows
+        {
+            // The record being followed is written first, so the new one lands after it and the
+            // terminator can never be what the insertion pushed aside.
+            check_body(*tag, *attr, body)?;
+            out.push(*tag);
+            out.push(*attr);
+            out.extend_from_slice(body);
         }
     }
     // The terminator as it was written - which the corpus spells `ff ff`, and 9VAe sometimes
@@ -496,6 +564,241 @@ pub fn apply(data: &[u8], changes: &[Change<'_>]) -> Result<Vec<u8>, EditError> 
         });
     }
     Ok(out)
+}
+
+/// Refuses a patch before a single byte is written, on the two grounds that make it not a patch.
+///
+/// Both checks run first rather than being noticed later by matching no record: a patch that names
+/// a byte in the middle of a payload would otherwise be applied as the empty patch, and the caller
+/// would get back the file they sent with no explanation. The terminator is not a record, which is
+/// why naming it says [`EditError::NotARecord`] - a file's end is not one of its records, and
+/// closing a file needs no change to it.
+fn check_patch(stream: &Stream<'_>, changes: &[Change<'_>]) -> Result<(), EditError> {
+    for change in changes {
+        if record_at(stream, change.offset()).is_none() {
+            return Err(EditError::NotARecord {
+                offset: change.offset(),
+                records_from: stream.header.first_record_offset(),
+                records: stream.records().len(),
+            });
+        }
+        // A record may be written once and followed once: an object record with a style record after
+        // it is how EVA spells "and this one is red", and it is the shape an undo of "change this
+        // record and delete the one behind it" arrives in. What stays refused is the pairs that need
+        // the order of the lines to settle - two changes that both write the record, two that both
+        // follow it, and a record that is both gone and something to hang a new record behind.
+        let named = |other: &Change<'_>| other.offset() == change.offset();
+        let writes = changes
+            .iter()
+            .filter(|other| named(other) && !other.adds())
+            .count();
+        let follows = changes
+            .iter()
+            .filter(|other| named(other) && other.adds())
+            .count();
+        let gone_and_followed = follows == 1
+            && changes
+                .iter()
+                .any(|other| named(other) && matches!(other, Change::Remove { .. }));
+        if writes > 1 || follows > 1 || gone_and_followed {
+            return Err(EditError::Overlap {
+                offset: change.offset(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The patch that takes a changed file back to the bytes it started as.
+///
+/// `data` is the file *before* the patch and `changes` is the patch that was applied to it, in the
+/// same form [`apply`] took. The undo is worked out from those two rather than by diffing the file
+/// before against the file after, because a patch that changed one record's length moved every byte
+/// behind it and a diff would have to decide which records moved and which were written over. Here
+/// nothing has to be decided: [`Change`] already says which record was touched, and the original
+/// bytes still hold what was in it.
+///
+/// The `Vec` that comes back is a patch for the *changed* file, which is where its offsets are
+/// counted: a record that the patch only walked past keeps its number only when nothing in front of
+/// it changed length, so the loop below copies [`apply`]'s own order - the bytes between two records
+/// cross before the record they were in front of - to know where everything landed.
+///
+/// [`apply`] runs first and its refusal arrives as [`UndoError::Patch`]. That is not caution for its
+/// own sake: an undo names places in the file a patch makes, so a patch that never applied has no
+/// such file, and the alternative is a patch that fails at the one moment it must not - when
+/// somebody is trying to get their file back.
+///
+/// # Errors
+///
+/// [`UndoError::Patch`] when the patch itself was refused, [`UndoError::FirstRecord`] or
+/// [`UndoError::AdjacentRemovals`] when the patch is a shape the format has no way back from, and
+/// [`UndoError::NotInChangedFile`] when the changed file's walk does not meet the offsets the undo
+/// needed.
+///
+/// # Examples
+///
+/// The undo of a removal is an insertion after the record the removed one followed:
+///
+/// ```
+/// use evan_format::edit::{apply, invert, Change};
+///
+/// let data = b"#\x0aEVA-Sharp V\x02\x01\x10I\x04\x01\x40\x00\xf0\xff\xff";
+/// let patch = [Change::Remove { at: 16 }];
+/// let patched = apply(data, &patch).expect("the 'I' record goes away");
+///
+/// let undo = invert(data, &patch).expect("one record out, one record back");
+/// assert_eq!(
+///     undo,
+///     [Change::InsertAfter {
+///         at: 12,
+///         tag: b'I',
+///         attr: 4,
+///         body: &[0x01, 0x40, 0x00, 0xf0],
+///     }]
+/// );
+/// assert_eq!(apply(&patched, &undo).expect("and the file is the file"), data);
+/// ```
+///
+/// A replacement undoes as a replacement at the same offset, because the record it wrote over is
+/// still there to name:
+///
+/// ```
+/// use evan_format::edit::{apply, invert, Change};
+///
+/// let data = b"#\x0aEVA-Sharp V\x02\x01\x10I\x04\x01\x40\x00\xf0\xff\xff";
+/// let patch = [Change::Replace {
+///     at: 16,
+///     tag: b'I',
+///     attr: 4,
+///     body: &[0x00, 0xf0, 0x01, 0x40],
+/// }];
+/// let patched = apply(data, &patch).expect("a page the other way round");
+/// let undo = invert(data, &patch).expect("and the same number of bytes back");
+/// assert_eq!(apply(&patched, &undo).expect("the undo applies"), data);
+/// ```
+pub fn invert<'a>(data: &'a [u8], changes: &[Change<'_>]) -> Result<Vec<Change<'a>>, UndoError> {
+    let patched = apply(data, changes).map_err(UndoError::Patch)?;
+    let stream = crate::parse(data).map_err(|cause| UndoError::Patch(EditError::Format(cause)))?;
+    let records = stream.records();
+    // Which records this patch took out, and where everything lands in the changed file, in the one
+    // pass that follows `apply`'s copy order byte for byte: the bytes between two records cross
+    // first, a removal writes nothing, a replacement writes its own length, and an insertion writes
+    // the record it was told to add right behind the one it was told to follow.
+    let mut removed = Vec::with_capacity(records.len());
+    let mut lands = vec![0; records.len()];
+    let mut added = vec![0; records.len()];
+    let mut written = stream.header.first_record_offset();
+    let mut cursor = written;
+    for (index, record) in records.iter().enumerate() {
+        written += record.offset - cursor;
+        cursor = record.end();
+        lands[index] = written;
+        let (write, follows) = at(changes, record.offset);
+        removed.push(matches!(write, Some(Change::Remove { .. })));
+        match write {
+            None => written += record.size(),
+            Some(Change::Replace { body, .. }) => written += body.len() + 2,
+            // A removal writes no bytes; an insertion's bytes are counted with `added` below.
+            Some(Change::Remove { .. } | Change::InsertAfter { .. }) => {}
+        }
+        if let Some(Change::InsertAfter { body, .. }) = follows {
+            added[index] = written;
+            written += body.len() + 2;
+        }
+    }
+
+    let mut undo = Vec::with_capacity(changes.len());
+    for (index, record) in records.iter().enumerate() {
+        let (write, follows) = at(changes, record.offset);
+        // The record is still there, holding different bytes, so the undo names the same place and
+        // writes what was in it - and a patch that replaced this record and removed the one behind
+        // it lands two changes on this offset, which `apply` takes because one writes and one
+        // follows.
+        if let Some(Change::Replace { .. }) = write {
+            undo.push(Change::Replace {
+                at: lands[index],
+                tag: record.tag,
+                attr: record.attr,
+                body: record.body,
+            });
+        }
+        // The record the patch added is one the original file never had, so it is the one thing here
+        // found by position rather than by name.
+        if follows.is_some() {
+            undo.push(Change::Remove { at: added[index] });
+        }
+        if removed[index] {
+            if index == 0 {
+                return Err(UndoError::FirstRecord {
+                    offset: record.offset,
+                });
+            }
+            if removed[index - 1] {
+                // The last record before the run that the patch left alone is the one every copy in
+                // the run would name, and one change can write a record once. A run with nothing
+                // before it at all is the first-record case wearing a different coat, so it is
+                // answered the same way rather than by counting back past the beginning.
+                let survivor = (0..index)
+                    .rev()
+                    .find(|before| !removed[*before])
+                    .map(|last| records[last].offset);
+                return Err(match survivor {
+                    Some(after) => UndoError::AdjacentRemovals {
+                        offset: record.offset,
+                        after,
+                    },
+                    None => UndoError::FirstRecord {
+                        offset: records[0].offset,
+                    },
+                });
+            }
+            undo.push(Change::InsertAfter {
+                at: lands[index - 1],
+                tag: record.tag,
+                attr: record.attr,
+                body: record.body,
+            });
+        }
+    }
+
+    // The offsets above were counted, not read, so they are checked against the changed file's own
+    // walk before they are handed over. The two should agree because a record's length comes from
+    // its tag and attribute and `apply` has already refused any other length; if they do not, the
+    // file has a shape this module has not been told about, and the moment to say so is here, while
+    // the original bytes are still in hand, and not in an editor half way through an undo.
+    let walked =
+        crate::parse(&patched).map_err(|cause| UndoError::Patch(EditError::Format(cause)))?;
+    for change in &undo {
+        if record_at(&walked, change.offset()).is_none() {
+            return Err(UndoError::NotInChangedFile {
+                offset: change.offset(),
+                records: walked.records().len(),
+            });
+        }
+    }
+    Ok(undo)
+}
+
+/// The two changes a patch writes for the record at `offset`: at most one that changes the record,
+/// and at most one that adds a record behind it.
+///
+/// A patch is a set, not a sequence, and [`check_patch`] is what makes the pair enough: it has
+/// already refused an offset no record was met at, a record two changes wrote, and a record two
+/// changes followed.
+fn at<'c, 'b>(
+    changes: &'c [Change<'b>],
+    offset: usize,
+) -> (Option<&'c Change<'b>>, Option<&'c Change<'b>>) {
+    let mut write = None;
+    let mut follows = None;
+    for change in changes.iter().filter(|change| change.offset() == offset) {
+        if change.adds() {
+            follows = Some(change);
+        } else {
+            write = Some(change);
+        }
+    }
+    (write, follows)
 }
 
 /// Whether a payload is the length its own tag and attribute promise.

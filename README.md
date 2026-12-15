@@ -52,7 +52,7 @@ them is one core, and beside it the Python implementation the core is verified a
 | `docs/records-objects.md` | the object and style structures the records build, field by field | GFDL-1.3-only |
 | `docs/format/timeline.md` | what a frame is: pages as calls, the node chain and its clock, the key-frame pair, the weight and the blend | GFDL-1.3-only |
 | `docs/draw-path.md` | how a frame is evaluated and drawn: keyframes, motion graphs, colour, GDI calls | GFDL-1.3-only |
-| `docs/format/editing.md` | changing a file without rewriting it: the three record splices, what moves, the patch grammar, what is refused | GFDL-1.3-only |
+| `docs/format/editing.md` | changing a file without rewriting it: the three record splices, what moves, the patch grammar, what is refused, and the patch that takes a change back | GFDL-1.3-only |
 | `docs/STATUS.md` | what is confirmed, what is inferred, what is still guesswork | GFDL-1.3-only |
 | `src/eva/reader.py` | the tokenizer - kept as the *oracle* the Rust core is diffed against | GPL-3.0-or-later |
 | `src/eva/decoder.py` | the semantic layer: names, units, clamps, per-tag decoders | GPL-3.0-or-later |
@@ -91,7 +91,7 @@ corpus tests skip whatever is absent. `research/samples/README.md` rebuilds it.
 Four synthetic files (`difc-*.eva`) are committed, so some real bytes are always
 checked.
 
-## The core is five functions
+## The core is six functions
 
 ```
 bytes      -> Stream        framing: the LENGTH table, resync, 'ff' terminator, 'b' resources
@@ -99,6 +99,7 @@ Stream    -> Scene          typed records, the six object lists, style inheritan
 (Scene, n) -> FramePlan     a display list for one frame, plus the events a host must act on
 Scene      -> bytes         byte-exact re-serialisation
 (bytes, patch) -> bytes     the same bytes with records spliced in, over, or out
+(bytes, patch) -> patch     the patch that takes that file back
 ```
 
 Nothing in the core has an effect. The `'D'` commands that make the plug-in jump
@@ -107,8 +108,9 @@ pages, play a sound through MCI or change the zoom leave it as a
 rendered frame has ever confirmed - as data they are testable, as side effects
 they are not. An editor gets the same `FramePlan` and the same writer for free,
 and the same splice: a change in EVA is a record at an offset, not a property on an
-object, so `edit::apply` splices bytes and hands back a file the walk still accepts
-(`docs/format/editing.md`).
+object, so `edit::apply` splices bytes and hands back a file the walk still accepts,
+and `edit::invert` works out the patch that undoes it in the offsets the changed file
+counts (`docs/format/editing.md`).
 
 Three constraints are load-bearing and were set before the first line:
 `no_std + alloc`; integers only - and integers mean two different roundings here,
@@ -133,8 +135,10 @@ and the corpus has no reference renders. What is checkable without them:
 * **The splice over the same records.** `tests/edit.rs` replaces every one of the
   corpus' 8 539 records with a copy of itself and demands the file back byte for
   byte, then removes and then re-inserts each of them and demands the framing rule
-  hold every time. A record layer that only ever reads itself cannot fail that test;
-  an editor can.
+  hold every time. Then it does it in pairs and in threes - a record gone, its
+  neighbour written over with a shorter one, a style hung on the next - and asks
+  `edit::invert` for the patch that takes the file back, byte for byte. A record
+  layer that only ever reads itself cannot fail those tests; an editor can.
 * **One patch, two front doors.** A terminal and a page that produced two files from one
   command line would leave whoever wrote the patch deciding which one to believe, so
   `evan-wasm/tests/abi.rs` runs the same change through `evan_cli::run` and through the
@@ -150,10 +154,11 @@ and the corpus has no reference renders. What is checkable without them:
   file must return `Ok` or `Err` and never panic.
 * `cargo fuzz` on framing, for anyone with a nightly toolchain.
 * **The front doors over the corpus.** `evan check` exits 0 on all 14 files, and
-  `crates/evan-wasm/smoke.mjs` asks the compiled wasm module the same 40 questions
+  `crates/evan-wasm/smoke.mjs` asks the compiled wasm module 64 questions per file
   through no interface but its five exports - the point being that a CLI test and a
   wasm test disagreeing is a bug in the layer they share, which is the layer that
-  draws.
+  draws. The script prints the count it asked, so a run says when a number like this
+  one has fallen behind it.
 
 ## Why the evidence is citations, not screenshots
 

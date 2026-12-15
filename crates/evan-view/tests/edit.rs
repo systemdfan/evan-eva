@@ -13,7 +13,7 @@
 //! run, which is a different thing to get wrong.
 
 use evan_format::{Level, Policy, Status};
-use evan_view::edit::{self, Applied, Claim, Written};
+use evan_view::edit::{self, Applied, Claim, Undo, Written};
 
 // ---- the fixtures --------------------------------------------------------------
 
@@ -143,6 +143,8 @@ fn a_report_answers_the_four_questions_in_this_order() {
             .unwrap_or_else(|| panic!("{label} belongs in the report: {report}"))
     };
     assert!(place("size") > place("patch"), "{report}");
+    assert!(place("undo") > place("patch"), "{report}");
+    assert!(place("size") > place("undo"), "{report}");
     assert!(place("records") > place("size"), "{report}");
     assert!(place("result") > place("records"), "{report}");
     assert!(place("written") > place("result"), "{report}");
@@ -220,6 +222,10 @@ fn a_report_prints_a_screen_of_a_patch_and_counts_the_rest() {
         "twelve lines and one about the rest:\n{report}"
     );
     assert!(report.contains("2 more: --json has every line"), "{report}");
+    // The way back is not among those thirteen lines. Fourteen removals in a row have no undo of their
+    // own - every copy would come back after the same surviving record - and a refusal is one line,
+    // not a screen.
+    assert!(report.contains("undo     none of its own:"), "{report}");
     assert!(
         report.contains("patch    14 changes, 14 record(s) removed"),
         "{report}"
@@ -281,6 +287,183 @@ fn a_self_test_says_the_count_and_prints_nothing_else_about_the_changes() {
     );
     // And the patch text is empty rather than four lines of the file described twice.
     assert!(document.contains("\"patch\":\"\""), "{document}");
+}
+
+// ---- the way back --------------------------------------------------------------
+
+#[test]
+fn a_report_prints_the_way_back_beside_the_patch() {
+    let made = patched(&show(), "remove 0x16");
+    let report = made.text(&made.problems(), &made.notes(), &nowhere());
+    assert!(
+        report.contains("undo     1 change, counted in the patched file"),
+        "{report}"
+    );
+    assert!(
+        report.contains("         insert-after 0x00000010 'P' 0 32"),
+        "the 'P' record comes back after the 'I' it followed: {report}"
+    );
+}
+
+#[test]
+fn the_undo_a_report_printed_takes_the_file_back_through_the_same_door() {
+    // The claim an undo stack is built on, and it is tested through the door it would be used from:
+    // the lines a report printed are handed back as a patch, and the file has to arrive where it
+    // started. A replacement whose payload is a different length and an insertion behind it move every
+    // byte after them, which is the case that makes an offset-by-position undo wrong.
+    let data = show();
+    let made = patched(
+        &data,
+        "replace 0x10 'I' 4 028001e0\ninsert-after 0x19 'L' 2 00000000000000a00000",
+    );
+    let back = match &made.undo {
+        Some(Undo::Back(lines)) => lines.clone(),
+        other => panic!("a replacement with an insertion behind it has an undo: {other:?}"),
+    };
+    assert_eq!(
+        back,
+        "replace 0x00000010 'I' 4 014000f0\nremove 0x00000025\n",
+        "the replacement is written back where it still stands, and the added record is the one thing \
+         found by position rather than by name"
+    );
+    let stream = evan_format::parse(&made.patched).expect("the patched file walks");
+    let undone = edit::patch(
+        "fixture.eva",
+        Policy::default(),
+        &stream,
+        Level(0x0100),
+        &made.patched,
+        &back,
+    )
+    .expect("the undo is a patch this file takes");
+    assert_eq!(undone.patched, data, "the lines are the way back");
+    assert!(undone.problems().is_empty(), "{:?}", undone.problems());
+}
+
+#[test]
+fn a_patch_with_no_undo_of_its_own_says_so_and_changes_nothing_else() {
+    // The file's first record goes out, and there is nothing left in front of it to name. The patch
+    // applied and the result walks, so the undo's absence is a fact about the change list and not a
+    // claim that came false: neither the verdict nor the document's `ok` moves, and the sentence is
+    // the kernel's, unchanged on the way out.
+    let made = patched(&show(), "remove 0x0c");
+    let why = match &made.undo {
+        Some(Undo::Refused(why)) => why.clone(),
+        other => panic!("nothing is in front of the first record: {other:?}"),
+    };
+    assert!(
+        why.starts_with("0x0000000c is the file's first record"),
+        "{why}"
+    );
+    assert!(made.problems().is_empty(), "{:?}", made.problems());
+    let report = made.text(&made.problems(), &made.notes(), &nowhere());
+    assert!(
+        report.contains("undo     none of its own: 0x0000000c"),
+        "{report}"
+    );
+    assert!(
+        report.contains("verdict  applied: the result walks, with the 3 record(s)"),
+        "{report}"
+    );
+    let document = made.json(&made.problems(), &made.notes(), &nowhere());
+    assert!(document.contains("\"undo\":{\"why\":"), "{document}");
+    assert!(document.contains("\"ok\":true"), "{document}");
+}
+
+#[test]
+fn a_self_test_has_no_undo_because_the_patch_it_applied_was_the_file() {
+    let data = show();
+    let stream = evan_format::parse(&data).expect("the fixture is framed");
+    let made = edit::self_test(
+        "fixture.eva",
+        Policy::default(),
+        &stream,
+        Level(0x0100),
+        &data,
+    )
+    .expect("the fixture comes back");
+    assert_eq!(made.undo, None, "{made:?}");
+    let report = made.text(&made.problems(), &made.notes(), &nowhere());
+    assert!(!report.contains("undo"), "{report}");
+    let document = made.json(&made.problems(), &made.notes(), &nowhere());
+    assert!(document.contains("\"undo\":null"), "{document}");
+}
+
+#[test]
+fn a_host_that_arrives_holding_no_changes_is_told_what_that_undoes() {
+    // `edit::changes` is the other door's entry point - a command line's switches become one `Op`
+    // without a line of text to write down and re-read - and a host whose list is empty has to get an
+    // answer that is neither a refusal nor a silence. The way back says what it takes, which is
+    // nothing, and the bytes are the bytes.
+    let data = show();
+    let stream = evan_format::parse(&data).expect("the fixture is framed");
+    let made = edit::changes(
+        "fixture.eva",
+        Policy::default(),
+        &stream,
+        Level(0x0100),
+        &data,
+        &[],
+    )
+    .expect("no change is still a run");
+    assert_eq!(made.undo, Some(Undo::Back(String::new())), "{made:?}");
+    assert_eq!(made.patched, data, "and no byte moved");
+    let report = made.text(&made.problems(), &made.notes(), &nowhere());
+    assert!(
+        report.contains("undo     nothing at all, because the patch changed nothing"),
+        "{report}"
+    );
+    assert!(made.problems().is_empty(), "{:?}", made.problems());
+    let document = made.json(&made.problems(), &made.notes(), &nowhere());
+    assert!(document.contains("\"undo\":{\"patch\":\"\"}"), "{document}");
+}
+
+#[test]
+fn the_undo_of_a_patch_longer_than_a_screen_is_a_screen_too() {
+    // Fourteen changes is two screens, and the restraint that keeps a long patch from burying the
+    // verdict has to hold for the way back as well, since the undo of a long patch is exactly as long
+    // as the patch. These are every other record: one is left in front of each, so the undo exists.
+    let patch: Vec<String> = (0..14)
+        .map(|count| format!("remove 0x{:x}", 0x25 + 24 * count))
+        .collect();
+    let made = patched(&long(30), &patch.join("\n"));
+    let report = made.text(&made.problems(), &made.notes(), &nowhere());
+    let lines: Vec<&str> = report.lines().collect();
+    let undo = lines
+        .iter()
+        .position(|line| line.starts_with("undo"))
+        .expect("an undo line");
+    let indented = |block: &[&str]| {
+        block
+            .iter()
+            .filter(|line| line.starts_with("         "))
+            .count()
+    };
+    assert_eq!(
+        indented(&lines[..undo]),
+        12 + 1,
+        "twelve lines and one about the rest:\n{report}"
+    );
+    assert_eq!(
+        indented(&lines[undo..]),
+        12 + 1,
+        "and the same count for the way back:\n{report}"
+    );
+    assert!(
+        report.contains("undo     14 changes, counted in the patched file"),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches("2 more: --json has every line").count(),
+        2,
+        "{report}"
+    );
+    let document = made.json(&made.problems(), &made.notes(), &nowhere());
+    assert_eq!(
+        document.matches("insert-after 0x").count(),
+        14,
+        "the document holds every line of it"
+    );
 }
 
 // ---- what decides the verdict --------------------------------------------------

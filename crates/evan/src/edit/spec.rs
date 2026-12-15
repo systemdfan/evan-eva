@@ -48,20 +48,27 @@
 //! What is not in the grammar is a length: a payload's length is decided by its own bytes and checked
 //! by [`apply`](super::apply) against the framing table, because a patch that could state a length
 //! other than its own bytes' would be two facts about one record.
+//!
+//! [`invert`] turns the grammar around: the same verbs and the same spelling, counted in the file the
+//! patch *made*, that take it back to the file it came from. It lives here rather than in a report
+//! because both front doors print those lines and an undo stack has to hold them after the bytes they
+//! were read out of are gone - which is the one thing that makes them [`Op`]s and not [`Change`]s.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use super::{Change, EditError};
+use super::{Change, EditError, UndoError};
 use crate::framing::{Record, Stream};
 
 /// One change, with its payload held rather than borrowed.
 ///
 /// [`Change`] borrows because it is applied against a caller's bytes; [`Op`] owns because it came out
-/// of a parser and there is nothing else for it to point at. [`Op::change`] is the bridge, and it
-/// copies nothing.
+/// of a parser and there is nothing else for it to point at. [`Op::change`] is the bridge down that
+/// slope and copies nothing, and `From<Change> for Op` is the bridge back up it - the direction an
+/// undo arrives by, where the payload has to be held because the file it was read out of may be gone
+/// by the time the lines are printed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     /// Puts a record after the one at an offset. See [`Change::InsertAfter`].
@@ -157,6 +164,42 @@ impl Op {
             tag: record.tag,
             attr: record.attr,
             body: record.body.to_vec(),
+        }
+    }
+}
+
+/// The way back: one borrowed change as an owned one.
+///
+/// [`Op::change`] points at a caller's bytes and this copies them, because a patch that has been
+/// worked out rather than typed - [`super::invert`]'s answer, for instance - has to outlive the file
+/// it was counted in. It lands on the [`Op`] spelling so [`render`] can print it and a host can hand
+/// the same lines back to [`parse`] as the patch that undoes the run.
+impl From<Change<'_>> for Op {
+    fn from(change: Change<'_>) -> Self {
+        match change {
+            Change::InsertAfter {
+                at,
+                tag,
+                attr,
+                body,
+            } => Self::InsertAfter {
+                offset: at,
+                tag,
+                attr,
+                body: body.to_vec(),
+            },
+            Change::Replace {
+                at,
+                tag,
+                attr,
+                body,
+            } => Self::Replace {
+                offset: at,
+                tag,
+                attr,
+                body: body.to_vec(),
+            },
+            Change::Remove { at } => Self::Remove { offset: at },
         }
     }
 }
@@ -324,6 +367,35 @@ pub fn parse(text: &str) -> Result<Vec<Op>, SpecError> {
 pub fn apply(data: &[u8], patch: &[Op]) -> Result<Vec<u8>, EditError> {
     let changes: Vec<Change<'_>> = patch.iter().map(Op::change).collect();
     super::apply(data, &changes)
+}
+
+/// The patch that takes a patched file back to the file it came from, in the same owned spelling.
+///
+/// [`super::invert`] counts the way back as `Change`s that borrow the bytes they were read out of; a
+/// report has to outlive those bytes and a host that prints the lines and applies them later needs the
+/// [`Op`]s, so this is that bridge with the copy in one place. The offsets that come back are offsets
+/// in the *patched* file, which is the whole point: they mean nothing to anyone who does not hold
+/// those bytes, and everything to whoever does.
+///
+/// ```
+/// use evan_format::edit::spec::{invert, parse, render};
+///
+/// let data = b"#\x0aEVA-Sharp V\x02\x01\x10I\x04\x01\x40\x00\xf0\xff\xff";
+/// let patch = parse("remove 0x10").expect("one line");
+/// assert_eq!(
+///     render(&invert(data, &patch).expect("the 'I' record comes back")),
+///     "insert-after 0x0000000c 'I' 4 014000f0\n",
+/// );
+/// ```
+///
+/// # Errors
+///
+/// [`UndoError`]: the patch's own refusal - the same one [`apply`] would have given - or one of the two
+/// shapes of change list that have no patch of their own, which [`super::invert`] explains.
+pub fn invert(data: &[u8], patch: &[Op]) -> Result<Vec<Op>, UndoError> {
+    let changes: Vec<Change<'_>> = patch.iter().map(Op::change).collect();
+    let back = super::invert(data, &changes)?;
+    Ok(back.into_iter().map(Op::from).collect())
 }
 
 /// Reads one change from the four separate fields a command line holds them in.

@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use evan_format::edit::spec::{
     apply as apply_spec, every_record, parse as parse_spec, render, Op, SpecError,
 };
-use evan_format::edit::{apply, copies_by_position, record_at, Change, EditError};
+use evan_format::edit::{
+    apply, copies_by_position, invert, record_at, Change, EditError, UndoError,
+};
 use evan_format::{parse, Builder, Policy, Record, Writer, EMBEDDED_MAGIC, TERMINATOR};
 
 /// The header every file in the corpus starts with, at the length the corpus uses.
@@ -24,6 +26,21 @@ fn file() -> Vec<u8> {
     let mut out = HEADER.to_vec();
     out.extend_from_slice(b"V\x02\x01\x10");
     out.extend_from_slice(b"I\x04\x01\x40\x00\xf0");
+    out.extend_from_slice(b"d\x02");
+    out.extend_from_slice(&TERMINATOR);
+    out
+}
+
+/// A file with five records, which is one more than `file()`: an undo needs a record in front of
+/// the one it is putting back, and two more to have something between two removals.
+///
+/// `'V'` at 12, `'X'` with eleven bytes at 16, `'I'` at 29, `'P'` at 35, `'d'` at 38.
+fn roomy() -> Vec<u8> {
+    let mut out = HEADER.to_vec();
+    out.extend_from_slice(b"V\x02\x01\x10");
+    out.extend_from_slice(b"X\x0b\x01\x40\x00\xf0\x00\x00\x00\x00\x00\x00\x00");
+    out.extend_from_slice(b"I\x04\x01\x40\x00\xf0");
+    out.extend_from_slice(b"P\x01\x2f");
     out.extend_from_slice(b"d\x02");
     out.extend_from_slice(&TERMINATOR);
     out
@@ -1118,6 +1135,458 @@ fn a_patch_read_from_text_and_one_written_by_hand_are_the_same_bytes() {
     );
     assert_eq!(patch[0].verb(), "remove");
     assert_eq!(patch[1].verb(), "insert-after");
+}
+
+#[test]
+fn undoing_a_removal_is_an_insertion_after_the_record_that_stayed() {
+    let data = file();
+    // 'I' at 16 sits between 'V' at 12 and 'd' at 22, so its copy comes back after 'V' - the only
+    // offset that means "where it was".
+    let patch = [Change::Remove { at: 16 }];
+    let patched = apply(&data, &patch).expect("one record out");
+    let undo = invert(&data, &patch).expect("and one record back");
+    assert_eq!(
+        undo,
+        vec![Change::InsertAfter {
+            at: 12,
+            tag: b'I',
+            attr: 4,
+            body: &data[18..22],
+        }]
+    );
+    assert_eq!(apply(&patched, &undo).expect("the undo applies"), data);
+}
+
+#[test]
+fn undoing_a_replacement_writes_what_was_in_the_record() {
+    let data = file();
+    let patch = [Change::Replace {
+        at: 16,
+        tag: b'I',
+        attr: 4,
+        body: &[0x00, 0xf0, 0x01, 0x40],
+    }];
+    let patched = apply(&data, &patch).expect("the page the other way round");
+    assert_eq!(&patched[18..22], &[0x00, 0xf0, 0x01, 0x40]);
+    let undo = invert(&data, &patch).expect("and the page back again");
+    assert_eq!(
+        undo,
+        vec![Change::Replace {
+            at: 16,
+            tag: b'I',
+            attr: 4,
+            body: &data[18..22],
+        }],
+        "the record is still there, so the undo names the same offset it did"
+    );
+    assert_eq!(apply(&patched, &undo).expect("the undo applies"), data);
+}
+
+#[test]
+fn undoing_an_insertion_removes_the_record_the_patch_added() {
+    let data = roomy();
+    let patch = [Change::InsertAfter {
+        at: 12,
+        tag: b'X',
+        attr: 11,
+        body: &[0; 11],
+    }];
+    let patched = apply(&data, &patch).expect("a style record after the level");
+    let undo = invert(&data, &patch).expect("and it goes away again");
+    assert_eq!(
+        undo,
+        vec![Change::Remove { at: 16 }],
+        "the added record starts where the record it followed ended"
+    );
+    assert_eq!(apply(&patched, &undo).expect("the undo applies"), data);
+}
+
+#[test]
+fn a_replacement_with_a_style_behind_it_is_one_pair_and_not_an_overlap() {
+    // One change writes a record and one adds a record behind it. This is the format's own idiom -
+    // an object record with its style after it - and the undo of "change this record and delete the
+    // one behind it" arrives as exactly this pair, so it has to be a patch and not a refusal.
+    let data = file();
+    let patched = apply(
+        &data,
+        &[
+            Change::Replace {
+                at: 16,
+                tag: b'I',
+                attr: 4,
+                body: &[0x00, 0xf0, 0x01, 0x40],
+            },
+            Change::InsertAfter {
+                at: 16,
+                tag: b'P',
+                attr: 1,
+                body: &[0x01],
+            },
+        ],
+    )
+    .expect("both changes at one offset, one writing and one following");
+
+    assert_eq!(patched.len(), data.len() + 3);
+    assert_eq!(&patched[18..22], &[0x00, 0xf0, 0x01, 0x40]);
+    assert_eq!(&patched[22..25], [b'P', 1, 0x01]);
+    assert_eq!(
+        parse(&patched)
+            .expect("walks")
+            .records()
+            .iter()
+            .map(|record| record.tag)
+            .collect::<Vec<_>>(),
+        vec![b'V', b'I', b'P', b'd']
+    );
+}
+
+#[test]
+fn undo_names_the_offsets_a_shorter_replacement_moved() {
+    let data = roomy();
+    // `'P'` costs three bytes and `'I'` costs six, so everything behind the replacement is three
+    // bytes nearer - and the undo of the removal two records along has to count that.
+    let patch = [
+        Change::Replace {
+            at: 29,
+            tag: b'P',
+            attr: 1,
+            body: &[0x0a],
+        },
+        Change::Remove { at: 35 },
+    ];
+    let patched = apply(&data, &patch).expect("a shorter record and one record out");
+    assert_eq!(patched.len(), data.len() - 3 - 3);
+    let undo = invert(&data, &patch).expect("both come back");
+    assert_eq!(
+        undo,
+        vec![
+            Change::Replace {
+                at: 29,
+                tag: b'I',
+                attr: 4,
+                body: &data[31..35],
+            },
+            Change::InsertAfter {
+                at: 29,
+                tag: b'P',
+                attr: 1,
+                body: &data[37..38],
+            },
+        ],
+        "the replacement is written back and the removal comes after it, at one offset"
+    );
+    assert_eq!(apply(&patched, &undo).expect("the undo applies"), data);
+}
+
+#[test]
+fn removals_with_a_record_between_them_undo_as_one_patch() {
+    let data = roomy();
+    // 'X' at 16 comes back after 'V' at 12. 'P' at 35 comes back after 'I', which is at 16 in the
+    // changed file and not at 29, because 'X' is 13 bytes gone.
+    let patch = [Change::Remove { at: 16 }, Change::Remove { at: 35 }];
+    let patched = apply(&data, &patch).expect("two records out");
+    assert_eq!(patched.len(), data.len() - 13 - 3);
+    let undo = invert(&data, &patch).expect("and both come back");
+    assert_eq!(
+        undo,
+        vec![
+            Change::InsertAfter {
+                at: 12,
+                tag: b'X',
+                attr: 11,
+                body: &data[18..29],
+            },
+            Change::InsertAfter {
+                at: 16,
+                tag: b'P',
+                attr: 1,
+                body: &data[37..38],
+            },
+        ]
+    );
+    assert_eq!(apply(&patched, &undo).expect("the undo applies"), data);
+}
+
+#[test]
+fn undo_of_the_first_record_is_refused_by_name() {
+    let data = file();
+    let patch = [Change::Remove { at: 12 }];
+    // The patch is fine; it is the undo that has nothing to name in front of it.
+    apply(&data, &patch).expect("the removal itself applies");
+    assert_eq!(
+        invert(&data, &patch),
+        Err(UndoError::FirstRecord { offset: 12 })
+    );
+}
+
+#[test]
+fn two_removals_in_a_row_have_no_undo_of_their_own() {
+    let data = roomy();
+    // 'X' at 16 and 'I' at 29 would both come back after 'V' at 12, and one change can write a
+    // record once. This is the grammar's limit, not a bug to work around silently.
+    let patch = [Change::Remove { at: 16 }, Change::Remove { at: 29 }];
+    apply(&data, &patch).expect("the removal itself applies");
+    assert_eq!(
+        invert(&data, &patch),
+        Err(UndoError::AdjacentRemovals {
+            offset: 29,
+            after: 12,
+        })
+    );
+
+    // What a caller does instead, which is the reason the refusal names the record it could not
+    // find rather than just saying "impossible": undo one removal at a time, earliest first. Each
+    // single removal has an undo, and the earliest one names a record that no later removal moved,
+    // so the patches can be taken off the original file and still be valid where they are applied.
+    let both = apply(&data, &patch).expect("two records out");
+    let back_x = invert(&data, &[Change::Remove { at: 16 }]).expect("the earlier one alone undoes");
+    let with_x = apply(&both, &back_x).expect("and applies");
+    assert_eq!(
+        with_x,
+        apply(&data, &[Change::Remove { at: 29 }]).expect("the file with only 'I' gone")
+    );
+    let back_i = invert(&data, &[Change::Remove { at: 29 }]).expect("so does the later one");
+    assert_eq!(
+        apply(&with_x, &back_i).expect("and then the later"),
+        roomy(),
+        "two patches, and the file is the file"
+    );
+}
+
+#[test]
+fn the_undo_of_an_undo_is_the_patch() {
+    let data = file();
+    let patch = [Change::Remove { at: 16 }];
+    let patched = apply(&data, &patch).expect("one record out");
+    let undo = invert(&data, &patch).expect("one back");
+    assert_eq!(invert(&patched, &undo), Ok(patch.to_vec()));
+}
+
+#[test]
+fn an_empty_patch_has_an_empty_undo() {
+    let data = file();
+    assert_eq!(invert(&data, &[]), Ok(Vec::new()));
+}
+
+#[test]
+fn invert_refuses_a_patch_that_apply_refuses() {
+    let data = file();
+    // 19 is inside 'I'\'s payload. There is no changed file for an undo to name offsets in, and
+    // saying so is better than handing back a patch that fails when somebody reaches for it.
+    assert_eq!(
+        invert(&data, &[Change::Remove { at: 19 }]),
+        Err(UndoError::Patch(EditError::NotARecord {
+            offset: 19,
+            records_from: 12,
+            records: 3,
+        }))
+    );
+}
+
+#[test]
+fn a_removal_and_its_undo_move_a_resync_byte_behind_the_record() {
+    // The weaker half of the promise, pinned rather than assumed. `apply` copies the bytes between
+    // two records before the record they were in front of, so a record that comes back lands in
+    // front of the 0x00 that used to be behind its neighbour. The records are the file's own, in
+    // order, with their bytes: what moved is padding the walk drops either way.
+    let mut data = HEADER.to_vec();
+    data.extend_from_slice(b"V\x02\x01\x10");
+    data.extend_from_slice(&[0x00]);
+    data.extend_from_slice(b"I\x04\x01\x40\x00\xf0");
+    data.extend_from_slice(&TERMINATOR);
+
+    let patch = [Change::Remove { at: 17 }];
+    let patched = apply(&data, &patch).expect("the 'I' record out, the 0x00 behind it kept");
+    let mut stayed = HEADER.to_vec();
+    stayed.extend_from_slice(b"V\x02\x01\x10\x00");
+    stayed.extend_from_slice(&TERMINATOR);
+    assert_eq!(patched, stayed, "the 0x00 is the file's, not the record's");
+
+    let undo = invert(&data, &patch).expect("and it comes back");
+    let back = apply(&patched, &undo).expect("the undo applies");
+    assert_eq!(back.len(), data.len(), "the same number of bytes");
+    assert_ne!(back, data, "in a different order");
+    assert_eq!(
+        record_bytes(&back),
+        record_bytes(&data),
+        "the same records, in the same order"
+    );
+    assert_eq!(&back[16..22], &data[17..23], "'I' is back after 'V'");
+    assert_eq!(
+        &back[22..],
+        &[0x00, 0xff, 0xff],
+        "and the resync byte is behind it"
+    );
+}
+
+#[test]
+fn every_removal_of_every_sample_undoes_to_the_bytes_it_started_as() {
+    let mut exercised = 0usize;
+    for path in present() {
+        let data = fs::read(&path).expect("readable");
+        let stream = parse(&data).expect("walks");
+        // The first record is left out on purpose: a patch removing it has no undo, and that is the
+        // caveat `editing.md` states rather than something to fail a file over.
+        for (index, record) in stream.records().iter().enumerate().skip(1) {
+            let patch = [Change::Remove { at: record.offset }];
+            let patched = apply(&data, &patch).unwrap_or_else(|why| {
+                panic!(
+                    "{}: -{:?} at {}: {why}",
+                    name(&path),
+                    record.tag,
+                    record.offset
+                )
+            });
+            let undo = invert(&data, &patch).unwrap_or_else(|why| {
+                panic!(
+                    "{}: no undo for -{:?} at {}: {why}",
+                    name(&path),
+                    record.tag,
+                    record.offset
+                )
+            });
+            assert_eq!(
+                undo,
+                vec![Change::InsertAfter {
+                    at: stream.records()[index - 1].offset,
+                    tag: record.tag,
+                    attr: record.attr,
+                    body: record.body,
+                }],
+                "{}: the undo of removing {:?} at {} should name the record it followed",
+                name(&path),
+                record.tag,
+                record.offset
+            );
+            assert_eq!(
+                apply(&patched, &undo).expect("the undo applies"),
+                data,
+                "{}: -{:?} at {} did not come back byte for byte",
+                name(&path),
+                record.tag,
+                record.offset
+            );
+            exercised += 1;
+        }
+    }
+    assert!(exercised > 1000, "only {exercised} removals round-tripped");
+}
+
+#[test]
+fn every_pair_of_removals_with_a_record_between_them_undoes_as_one_patch() {
+    // The offset arithmetic is what this tests, not the removals: the second copy comes back after
+    // a record that has already moved forward by the size of the first one that went.
+    let mut exercised = 0usize;
+    for path in present() {
+        let data = fs::read(&path).expect("readable");
+        let stream = parse(&data).expect("walks");
+        let records = stream.records();
+        for index in 1..records.len().saturating_sub(2) {
+            let patch = [
+                Change::Remove {
+                    at: records[index].offset,
+                },
+                Change::Remove {
+                    at: records[index + 2].offset,
+                },
+            ];
+            let patched = apply(&data, &patch).unwrap_or_else(|why| {
+                panic!(
+                    "{}: two removals at {} and {}: {why}",
+                    name(&path),
+                    records[index].offset,
+                    records[index + 2].offset
+                )
+            });
+            let undo = invert(&data, &patch).unwrap_or_else(|why| {
+                panic!(
+                    "{}: no undo for the pair at {} and {}: {why}",
+                    name(&path),
+                    records[index].offset,
+                    records[index + 2].offset
+                )
+            });
+            assert_eq!(
+                undo.len(),
+                2,
+                "{}: a pair with a record between them is one patch of two changes",
+                name(&path)
+            );
+            assert_eq!(
+                apply(&patched, &undo).expect("the undo applies"),
+                data,
+                "{}: the pair at {} and {} did not come back byte for byte",
+                name(&path),
+                records[index].offset,
+                records[index + 2].offset
+            );
+            exercised += 1;
+        }
+    }
+    assert!(exercised > 1000, "only {exercised} pairs round-tripped");
+}
+
+#[test]
+fn a_removal_a_replacement_and_an_insertion_at_once_undo_across_every_sample() {
+    // The fullest patch a single step of an editor writes: one record goes, the next is written
+    // over with something shorter, and a style is hung on the one after that. Every offset behind
+    // the first change moves twice - once for the removal, again for the length - and the undo has
+    // to name all three in the file that came out.
+    let style: Vec<u8> = vec![
+        0x01, 0x40, 0x00, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let mut exercised = 0usize;
+    for path in present() {
+        let data = fs::read(&path).expect("readable");
+        let stream = parse(&data).expect("walks");
+        let records = stream.records();
+        for index in 1..records.len().saturating_sub(2) {
+            let patch = [
+                Change::Remove {
+                    at: records[index].offset,
+                },
+                // `'P'` with attribute 1 is three bytes whatever the record it writes over was, so
+                // this is a length change on every file without knowing anything about them.
+                Change::Replace {
+                    at: records[index + 1].offset,
+                    tag: b'P',
+                    attr: 1,
+                    body: &[0x0a],
+                },
+                Change::InsertAfter {
+                    at: records[index + 2].offset,
+                    tag: b'X',
+                    attr: 11,
+                    body: &style,
+                },
+            ];
+            let patched = apply(&data, &patch).unwrap_or_else(|why| {
+                panic!(
+                    "{}: the three changes at {}, {} and {}: {why}",
+                    name(&path),
+                    records[index].offset,
+                    records[index + 1].offset,
+                    records[index + 2].offset
+                )
+            });
+            let undo = invert(&data, &patch).unwrap_or_else(|why| {
+                panic!(
+                    "{}: no undo for the three changes at {}: {why}",
+                    name(&path),
+                    records[index].offset
+                )
+            });
+            assert_eq!(
+                apply(&patched, &undo).expect("the undo applies"),
+                data,
+                "{}: the three changes at {} did not come back byte for byte",
+                name(&path),
+                records[index].offset
+            );
+            exercised += 1;
+        }
+    }
+    assert!(exercised > 1000, "only {exercised} triplets round-tripped");
 }
 
 fn name(path: &Path) -> String {
