@@ -14,12 +14,12 @@
 //! Every record that creates an object goes through the same steps, in this order, and the
 //! order is load-bearing because inheritance reads state the earlier steps wrote:
 //!
-//! 1. allocate the object and its struct ([`Builder::create`], which is `FUN_1000e8a0`
+//! 1. allocate the object and its struct (`Builder::create`, which is `FUN_1000e8a0`
 //!    plus `FUN_10003b50`'s splice);
 //! 2. fill the struct - the tag's own builder;
-//! 3. hang it under the object created before it ([`Builder::attach`], `FUN_1000ea60`);
-//! 4. prepend it to its list ([`Builder::prepend`], `dispatcher:283-284`, `:643-644`);
-//! 5. inherit ([`Builder::inherit`], `FUN_10008730`).
+//! 3. hang it under the object created before it (`Builder::attach`, `FUN_1000ea60`);
+//! 4. prepend it to its list (`Builder::prepend`, `dispatcher:283-284`, `:643-644`);
+//! 5. inherit (`Builder::inherit`, `FUN_10008730`).
 //!
 //! Step 5 is what makes the new object current: `FUN_10008730.c:48-49` stores it in both
 //! `doc+0xeb7` and `doc+0xeb3` on every call. The dispatcher itself only ever *clears*

@@ -65,6 +65,7 @@ them is one core, and beside it the Python implementation the core is verified a
 ```
 cargo test --workspace                                  # the core, the layer, both front doors
 cargo clippy --workspace --all-targets -- -D warnings
+cargo doc --workspace --no-deps                         # RUSTDOCFLAGS=-D warnings, as CI sets it
 cargo build -p evan-format --target wasm32-unknown-unknown
 cargo run -p evan-cli -- info research/samples/difc-zoom.eva
 cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm

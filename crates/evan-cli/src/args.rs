@@ -318,7 +318,7 @@ pub const VERBS: &[&str] = &["info", "pages", "dump", "check", "frame", "edit"];
 ///
 /// One string constant, because a person comparing two releases should see the whole
 /// interface in one place - and because `tests/cli.rs` checks that every switch in
-/// [`SWITCHES`] appears here and that every verb in it exists, which is what keeps the page
+/// `SWITCHES` appears here and that every verb in it exists, which is what keeps the page
 /// from drifting away from the parser.
 pub const USAGE: &str = "\
 evan - Extended Vector Animation, natively.

@@ -9,7 +9,7 @@
 //! `edit` is the one verb that hands back bytes as well, and it hands them to the file `--output`
 //! named before it returns, so that the report it gives back can say truthfully what happened to
 //! them. No other verb writes a file: the five that only read hand their report to
-//! [`crate::write_out`], and this one has already written where it was told to.
+//! `write_out` in `lib.rs`, and this one has already written where it was told to.
 //!
 //! Every verb that folds a scene says how it read the file - the driver mode, and whether
 //! there was a container - because those two arguments change what a file holds

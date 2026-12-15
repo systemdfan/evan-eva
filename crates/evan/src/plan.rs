@@ -139,7 +139,7 @@
 //!
 //! # The pair block
 //!
-//! [`FUN_100101c0`] is the whole of the plug-in's interpolation state, and it is worth
+//! `FUN_100101c0` is the whole of the plug-in's interpolation state, and it is worth
 //! reading as a table because everything else in this module follows from it:
 //!
 //! | slot | written | holds |
@@ -813,7 +813,7 @@ impl Role {
 /// One thing to draw: the object the frame's list named, the pair block it resolved to,
 /// and how far between them the moment is.
 ///
-/// This is [`FUN_100101c0`]'s pair block, which is the whole of the plug-in's
+/// This is `FUN_100101c0`'s pair block, which is the whole of the plug-in's
 /// interpolation state; the field names are the block's own words `[0]`, `[1]` and `[2]`.
 #[derive(Debug, Clone, Copy)]
 pub struct Item<'a> {

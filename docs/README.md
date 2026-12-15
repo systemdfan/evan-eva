@@ -75,6 +75,7 @@ writer:
 ```
 cargo test --workspace                    # unit, corpus and mutation tests
 cargo clippy --workspace --all-targets -- -D warnings
+cargo doc --workspace --no-deps           # RUSTDOCFLAGS=-D warnings, as CI sets it
 cargo build -p evan-format --target wasm32-unknown-unknown
 python tools/framing_golden.py --check    # regenerate the goldens from src/eva
 ```

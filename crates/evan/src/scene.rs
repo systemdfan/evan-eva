@@ -1100,7 +1100,7 @@ pub mod off {
         /// `S+0x24`: `payload[9]`, texture-space v.
         pub const V: usize = 0x24;
         /// `S+0x6c`: the first key frame an `'L`' after this `'A`' supplied. It is three
-        /// entries past [`cast::COUNT`]'s point array, because the point view's first three
+        /// entries past [`COUNT`]'s point array, because the point view's first three
         /// entries are the corners (`functions/0x10006110.c:651-652`).
         pub const KEYS_CONT: usize = 0x6c;
         /// `S+0x5a`: `payload[6]`, the deepest layer.

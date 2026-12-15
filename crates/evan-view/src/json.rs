@@ -18,7 +18,7 @@
 //!
 //! # The shape
 //!
-//! [`file`] answers what a file is, [`record`] one record, [`plan`] one moment. Each puts
+//! [`file()`] answers what a file is, [`record`] one record, [`plan`] one moment. Each puts
 //! what this build cannot do where a program has to see it - a `needs` array of
 //! `[object, name]` pairs - because a report that hides its gaps turns a reconstruction
 //! into a legend.

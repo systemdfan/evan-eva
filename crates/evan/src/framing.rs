@@ -37,7 +37,7 @@
 //! ```
 //!
 //! A well-formed file therefore ends exactly at the terminator, and
-//! [`Stream::consumed`] equals the file size. A record's [`Record::body`] holds
+//! [`Walk::end`] equals the file size. A record's [`Record::body`] holds
 //! everything after its attribute byte, so `tag, attr, body` re-serialises a
 //! record byte-for-byte - which is what lets an editor write back a file it only
 //! partly understands.

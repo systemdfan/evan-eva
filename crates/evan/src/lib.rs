@@ -9,9 +9,9 @@
 //! > endorsed with Sharp.
 //!
 //! The format was reconstructed from `npeva32.dll` Ver. 2.81, the 32-bit NPAPI
-//! plug-in that played `.eva` files; [`docs/`] holds the reconstruction and every
-//! claim in this crate cites the line of Ghidra pseudocode it came from. The
-//! rules themselves live in [`framing`] and [`level`].
+//! plug-in that played `.eva` files; the repository's `docs/` holds the
+//! reconstruction and every claim in this crate cites the line of Ghidra
+//! pseudocode it came from. The rules themselves live in [`framing`] and [`level`].
 //!
 //! ## What this crate is
 //!
@@ -20,7 +20,7 @@
 //! | | | |
 //! |---|---|---|
 //! | [`parse`] | `&[u8] -> Stream` | framing: the `LENGTH` table, the `0x00` resync, the `0xff` terminator, `'b'` inline resources |
-//! | [`Builder::to_scene`] | `Stream -> Scene` | typed records, the six object lists, style inheritance |
+//! | [`Builder::finish`] | `Stream -> Scene` | typed records, the six object lists, style inheritance |
 //! | [`plan::frame_at`] | `(&Scene, i32) -> FramePlan` | a display list for one moment, plus the [`plan::PlayerEvent`]s a host must act on |
 //! | `write` | `&Scene -> Vec<u8>` | byte-exact re-serialisation |
 //! | [`apply`] | `(&[u8], &[Change]) -> Vec<u8>` | the same file with records spliced in, over, or out, checked by walking the result |

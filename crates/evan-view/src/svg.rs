@@ -12,7 +12,7 @@
 //!
 //! The user unit is the unit the format stores: 1/16 of a pixel. `'I`' declares the
 //! page in pixels and the plug-in keeps it shifted left by four
-//! ([`PageSize`][evan_format::PageSize]), and every point travels in that unit until
+//! ([`evan_format::PageSize`]), and every point travels in that unit until
 //! a device divides it, so the root element declares `width`/`height` in pixels and a
 //! `viewBox` in sixteenths. Nothing in a point is rounded, scaled or re-based on the
 //! way, which is the property the golden files in this project depend on.
