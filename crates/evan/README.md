@@ -4,7 +4,7 @@ The core of [`evan`](../../README.md): framing, records, scene, time and
 re-serialisation for EVA (Extended Vector Animation), the vector animation format
 Sharp introduced.
 
-> EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed by Sharp.
+> EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed with Sharp.
 
 ```rust
 let stream = evan_format::parse(&std::fs::read("9vae-00wara.eva")?)?;

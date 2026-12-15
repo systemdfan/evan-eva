@@ -1,6 +1,6 @@
 [package]
 name = "evan-format"
-description = "Reader, writer and frame evaluator for EVA (Extended Vector Animation), the vector animation format Sharp shipped with its Zaurus PDAs. Independent implementation, not affiliated with or endorsed by Sharp."
+description = "Reader, writer and frame evaluator for EVA (Extended Vector Animation), the vector animation format Sharp shipped with its Zaurus PDAs. Independent implementation, not affiliated with or endorsed with Sharp."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

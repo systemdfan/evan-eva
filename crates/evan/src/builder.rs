@@ -1124,11 +1124,12 @@ impl<'a> Builder<'a> {
 
     /// `'X`': the twelve colour bytes, in the order the file has them.
     ///
-    /// `functions/0x100044d0.c:26-40` writes the record's attribute as the first byte and
-    /// the next ten verbatim - so the block is kept in *file* order and not in any order
-    /// this crate prefers. Two repairs follow: below `0x101` a text object's last byte is
-    /// forced to 0 and every object's eighth is copied from its fourth, and a vector object
-    /// always has the byte past the block forced to 0 (`dispatcher:869-871`).
+    /// `functions/0x100044d0.c:31-43` writes the record's attribute as the block's first byte
+    /// and the payload's eleven after it, one byte at a time - so the block is kept in *file*
+    /// order and not in any order this crate prefers. Two repairs follow: below `0x101` a
+    /// text object's last byte is forced to 0 and every object's eighth is copied from its
+    /// fourth (`:44-49`), and a vector object always has the byte past the block forced to 0
+    /// (`:50-52`).
     fn colour_block(&mut self, record: &Record<'a>, body: &Body<'a>) -> bool {
         if !matches!(body, Body::Colours { .. }) {
             return true;
@@ -1142,7 +1143,13 @@ impl<'a> Builder<'a> {
             self.scene.dropped.unmodelled += 1;
             return true;
         };
-        let payload = record.bytes(0);
+        // The eleven bytes are moved verbatim, one byte at a time
+        // (`functions/0x100044d0.c:31-43`), so nothing about them is text: a `0x00` in the
+        // middle of a block - a zero colour channel, which is the common case - ends no copy
+        // here. `Record::bytes` stops at the first `0x00` because the records it was written
+        // for are strings, and using it here handed back a two-byte slice and left the other
+        // nine bytes at whatever the object already held.
+        let payload = record.body;
         let len = min(payload.len(), 11);
         let mut block = [0u8; 12];
         block[0] = record.attr;

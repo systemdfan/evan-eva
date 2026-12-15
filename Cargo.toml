@@ -19,7 +19,10 @@ authors = ["evan authors"]
 # No shared `license`: the workspace is GPL-3.0-or-later but the kernel is
 # MPL-2.0, so each crate states its own.
 
-# Nothing to share yet. `evan-format` will be listed here when `evan-cli` needs it.
+# Deliberately empty. Every crate here names its own path dependency, because the reason the
+# core has one dependency and the view layer has one is that they must build for
+# `wasm32-unknown-unknown` and for a host with no package index to consult, and a workspace
+# that inherits its dependencies is one more thing between a clone and a compiler.
 [workspace.dependencies]
 
 # The core is a parser for hostile input running where there is no operating
@@ -49,3 +52,19 @@ assert_is_empty = "allow"
 # 35 tags in the corpus has; splitting `decode_object` or `encode` would move lines
 # between functions without removing a single one.
 too_many_lines = "allow"
+
+# One profile for the wasm module, and the numbers it was chosen on. `evan-wasm` is built with
+# `--profile wasm`, not with `--release`: the same four `opt-level`s were measured against plain
+# `--release` over the whole crate set - `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` -
+# and gave 214912 bytes at `z` and 207933 at `s`, `2` and `3`, against the 209538 plain `--release`
+# gives. `opt-level = "s"` is therefore the one kept, `z` is not: optimising hardest for size made
+# the file the biggest of the five, which is what `std`'s formatting doing the same work with
+# different intrinsics looks like. `panic = "abort"` is kept for a second reason than bytes: five
+# `extern "C"` functions have no way to carry a panic, and a module that traps on `unreachable`
+# tells a host something a host can act on.
+[profile.wasm]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+opt-level = "s"

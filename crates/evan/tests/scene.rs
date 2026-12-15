@@ -365,6 +365,42 @@ fn recolouring_copies_the_style_out_of_the_vector_list_by_position() {
     assert_eq!(scene.objects[1].colours(), scene.objects[0].colours());
 }
 
+#[test]
+fn a_colour_block_is_eleven_bytes_and_not_a_string() {
+    // The handler used the payload-as-a-string accessor, which ends at the first `0x00`, and
+    // a colour block's zero byte is the ordinary case: a zero channel. The plug-in moves the
+    // eleven bytes one at a time (`functions/0x100044d0.c:31-43`), so all twelve land, and a
+    // reader that lost the last ten would draw a page of black pens.
+    let shape = vector(0, &[(0, 0)]);
+    // Chosen so the two repairs the handler does below level `0x101` are no-ops: the block's
+    // fourth and eighth bytes are both zero, and the object is a vector, not text.
+    let colours: [u8; 11] = [
+        0x12, 0x34, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0x00, 0x00, 0x02,
+    ];
+    let mut builder = new_builder();
+    build_from(&mut builder, &[record(b'L', 1, &shape)]);
+    build_from(&mut builder, &[record(b'X', 0x80, &colours)]);
+    let scene = builder.finish();
+
+    let (fill, second, pen) = scene.objects[0].colours().expect("a vector has colours");
+    assert_eq!(
+        (fill.r, fill.g, fill.b, fill.a),
+        (0x80, 0x12, 0x34, 0),
+        "the attribute is the block's first byte, so the fill starts there"
+    );
+    assert_eq!(
+        (second.r, second.g, second.b, second.a),
+        (0, 0xff, 0xff, 0),
+        "the second reference survives the zero byte"
+    );
+    assert_eq!(
+        (pen.r, pen.g, pen.b, pen.a),
+        (0xff, 0, 0, 2),
+        "and so does the pen, with its style bucket"
+    );
+    assert_eq!(scene.objects[0].byte(off::vector::COLOURS + 11), Some(0x02));
+}
+
 // ---- creating records --------------------------------------------------------
 
 /// The smallest legal `'A`' body: a position, then every field `FUN_10004670` reads.

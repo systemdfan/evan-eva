@@ -1,0 +1,25 @@
+[package]
+name = "evan-view"
+description = "Device-free renderings of an EVA scene: text reports, JSON, and SVG frames. Independent implementation of Sharp's EVA format, not affiliated with or endorsed with Sharp."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# MPL-2.0 with the core, not the workspace's GPL: this is the layer a player or
+# an editor links along with `evan-format` to show a frame, and the reason the
+# core is MPL is exactly the reason this is.
+license = "MPL-2.0"
+keywords = ["eva", "vector", "animation", "svg", "json"]
+categories = ["visualization", "multimedia::images"]
+readme = "README.md"
+
+[dependencies]
+# One dependency, named here rather than inherited from the workspace, because the absence of
+# the rest is the point: `evan-view` is `no_std + alloc` with nothing else, so it builds for
+# `wasm32-unknown-unknown` and for a host that has no package index to consult.
+evan-format = { path = "../evan", version = "0.1.0" }
+
+[dev-dependencies]
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 # evan
 
-**EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed by Sharp.**
+**EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed with Sharp.**
 
 `evan` (Extended Vector Animation, Natively) reads, explains, writes and
 evaluates the vector animation format Sharp shipped with its Zaurus PDAs in the
@@ -20,15 +20,33 @@ $ python tools/dump.py --decode research/samples/9vae-00wara.eva
    0x000037 vector object  link=0  count=8  first=5991,2291  ...
 ```
 
-That output comes from the Python implementation, which is the oracle the Rust
-core is verified against; the `evan` command line is milestone M4.
+```
+$ evan check research/samples/difc-mono_polyline.eva
+file     research/samples/difc-mono_polyline.eva
+read     as driver mode 0, with a container to attach objects to
+size     47 bytes
+header   "EVA-Sharp " 10 bytes, records from 0x0000000c
+level    0x0100 declared, and the plug-in accepts it
+walk     end of 4 records, 0 resynchronisation(s), 0x0000002f consumed of 0x0000002f, 0 byte(s) past the terminator
+rewrite  byte-exact: 47 bytes written back, none of them changed
+scene    2 pages, 1 objects, 1 frames, 50cs (0.5s)
+dropped  0 in all: 0 no target, 0 unresolved source, 0 rejected, 0 unknown group, 0 short flags, 0 short continuations, 0 unmodelled
+needs    nothing, as far as this build can tell
+verdict  held: every claim this build makes about its own reading of this file came true
+```
+
+`evan` is the command line, `crates/evan-view/` the report and drawing layer it prints from, and
+`crates/evan-wasm/` the same two things behind five exported functions for a browser. Under all of
+them is one core, and beside it the Python implementation the core is verified against.
 
 ## What is here
 
 | Path | What it is | License |
 |---|---|---|
 | `crates/evan/` | the core: `no_std`, framing, typed records, the scene and its inheritance, the frame plan and the player events, re-serialisation | MPL-2.0 |
-| `crates/evan-cli/` | `evan info`, `dump`, `frame`, `check` *(arriving with M4)* | GPL-3.0-or-later |
+| `crates/evan-cli/` | `evan info`, `pages`, `dump`, `check`, `frame` - the command line, and `--json` and `--svg` for scripts | GPL-3.0-or-later |
+| `crates/evan-view/` | the layer both front doors print from: the text reports, the JSON documents, the SVG backend | MPL-2.0 |
+| `crates/evan-wasm/` | the same reading and drawing as a wasm module, behind `eva_run` and four exports around it | GPL-3.0-or-later |
 | `docs/format/framing.md` | the byte-exact record stream: lengths, terminator, resync, embedded resources, header | GFDL-1.3-only |
 | `docs/format/records.md` | the tag dictionary - what every record does, with a pseudocode line citation each | GFDL-1.3-only |
 | `docs/records-objects.md` | the object and style structures the records build, field by field | GFDL-1.3-only |
@@ -44,13 +62,20 @@ core is verified against; the `evan` command line is milestone M4.
 ## Building and checking
 
 ```
-cargo test --workspace                                  # the Rust core
+cargo test --workspace                                  # the core, the layer, both front doors
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p evan-format --target wasm32-unknown-unknown
+cargo run -p evan-cli -- info research/samples/difc-zoom.eva
+cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
+node crates/evan-wasm/smoke.mjs                         # the module, asked from a host
 python -m unittest discover -s tests                    # the oracle
 python tools/dump.py --check research/samples/*.eva     # tokenize every sample
 python tools/framing_golden.py --check                  # goldens still match the oracle
 ```
+
+The command line has five verbs - `info`, `pages`, `dump`, `check`, `frame` - and `frame` draws an
+SVG. What a file asks for that this build cannot yet do goes under `notes` and does not change the
+exit status; see `crates/evan-cli/README.md`.
 
 Python under `src/` is stdlib-only on 3.9+; the `tools/` that inspect the DLL need
 `pefile`, the ones that look at images need `pillow` (`pip install -r
@@ -105,6 +130,11 @@ and the corpus has no reference renders. What is checkable without them:
 * **Mutation testing** (`tests/robust.rs`): 2 000 deterministic mutants per small
   file must return `Ok` or `Err` and never panic.
 * `cargo fuzz` on framing, for anyone with a nightly toolchain.
+* **The front doors over the corpus.** `evan check` exits 0 on all 14 files, and
+  `crates/evan-wasm/smoke.mjs` asks the compiled wasm module the same 40 questions
+  through no interface but its five exports - the point being that a CLI test and a
+  wasm test disagreeing is a bug in the layer they share, which is the layer that
+  draws.
 
 ## Why the evidence is citations, not screenshots
 
@@ -120,12 +150,14 @@ reaches GDI, the frames-per-second clock.
 
 ## Not a player (yet)
 
-The core reads, explains and round-trips. What blocks a faithful player is not a
-format question: the frame rate comes from a `SetTimer` interval pseudocode cannot
-read, one colour-fill helper has two indistinguishable forms, and 270 of the 280
-inline resources in the corpus have no self-describing header. Those are inputs to
-a `Policy` struct at the core boundary, not blockers to the core itself;
-`docs/STATUS.md` names the experiments - a 32-bit Windows guest with a debugger on
+There is a drawing: `evan frame --svg` and the wasm module both render a `FramePlan`, and where
+the plug-in's draw path is still unresolved the SVG says so in a `data-eva-needs` attribute rather
+than guessing. What blocks a faithful *player* is not a format question: the frame rate comes from
+a `SetTimer` interval pseudocode cannot read, the 257-entry motion-table sampler writes through a
+buffer offset the dump cannot disambiguate, one colour-fill helper has two indistinguishable
+forms, and 270 of the 280 inline resources in the corpus have no self-describing header. Those are
+inputs to a `Policy` struct at the core boundary and `Needs` on the way out, not blockers to the
+core itself; `docs/STATUS.md` names the experiments - a 32-bit Windows guest with a debugger on
 `CreatePen`, `GradientFill` and `SetTimer` - that would close them.
 
 ## Licences

@@ -1,0 +1,34 @@
+[package]
+name = "evan-cli"
+description = "Command-line reader, checker and SVG renderer for EVA (Extended Vector Animation), an independent implementation of Sharp's format."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# GPL, not the MPL of the crates a host links: this is a program, not a library, and the
+# boundary is drawn where linking stops.
+license = "GPL-3.0-or-later"
+keywords = ["eva", "vector", "animation", "svg", "cli"]
+categories = ["command-line-utilities", "multimedia::images"]
+readme = "README.md"
+
+# The library half exists so that `tests/cli.rs` can call a command and read what came back
+# instead of running a binary and hoping `assert_cmd` is installed. The binary is what a
+# person types, and it is called `evan` rather than `evan-cli`.
+[lib]
+name = "evan_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "evan"
+path = "src/main.rs"
+
+[dependencies]
+# Two, and both are in this repository: the core says what the bytes are, the view layer
+# renders them. No argument parser, no JSON writer, no time crate - see `src/args.rs` for why
+# a tool for a fifteen-year-old format is worth more with nothing to update.
+evan-format = { path = "../evan", version = "0.1.0" }
+evan-view = { path = "../evan-view", version = "0.1.0" }
+
+[lints]
+workspace = true

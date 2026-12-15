@@ -6,7 +6,7 @@ played `.eva` files in 1990s browsers). Everything here is derived from that
 binary plus a corpus of real files; nothing is copied from an unattributed
 specification.
 
-> EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed by Sharp.
+> EVA / Extended Vector Animation is a format introduced by Sharp; this project is an independent implementation and is not affiliated with or endorsed with Sharp.
 
 These documents are `GFDL-1.3-only` ([`../LICENSES/GFDL-1.3-only.txt`](../LICENSES/GFDL-1.3-only.txt)),
 and you may use them under a later version of that licence at your option. The

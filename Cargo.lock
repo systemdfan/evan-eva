@@ -3,5 +3,29 @@
 version = 3
 
 [[package]]
+name = "evan-cli"
+version = "0.1.0"
+dependencies = [
+ "evan-format",
+ "evan-view",
+]
+
+[[package]]
 name = "evan-format"
 version = "0.1.0"
+
+[[package]]
+name = "evan-view"
+version = "0.1.0"
+dependencies = [
+ "evan-format",
+]
+
+[[package]]
+name = "evan-wasm"
+version = "0.1.0"
+dependencies = [
+ "evan-cli",
+ "evan-format",
+ "evan-view",
+]

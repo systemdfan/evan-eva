@@ -1,0 +1,59 @@
+[package]
+name = "evan-wasm"
+description = "A wasm host for EVA (Extended Vector Animation): the same reader and renderer the command line uses, behind a byte-in/JSON-out boundary for a browser or any other wasm host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# GPL, like the command line. The two crates that do the work are MPL-2.0, and a host that
+# wants a different licence for its own module should link those rather than this boundary.
+license = "GPL-3.0-or-later"
+keywords = ["eva", "vector", "animation", "wasm", "svg"]
+categories = ["multimedia::images", "wasm"]
+readme = "README.md"
+
+# `rlib` as well as `cdylib`, because the meanings of the numbers this crate hands out are
+# worth unit-testing on the host: `tests/abi.rs` checks what `flags` bit 3 does and what a
+# failed verb answers, and only an rlib can be linked into a test that is not itself wasm.
+[lib]
+name = "evan_wasm"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The same two crates the command line asks, and for the same reason: a host that has this
+# module and a person who has the binary are looking at one implementation of the format.
+evan-format = { path = "../evan", version = "0.1.0" }
+evan-view = { path = "../evan-view", version = "0.1.0" }
+
+[dev-dependencies]
+# Only so `tests/abi.rs` can assert that the two front doors assume the same things. Nothing at
+# runtime reaches this way - a `.wasm` built from `cdylib` cannot link a command-line parser -
+# which is why it is a dev-dependency and not a dependency.
+evan-cli = { path = "../evan-cli", version = "0.1.0" }
+
+# Not `[lints] workspace = true`, and that is the one deliberate exception in the repository.
+# The workspace forbids `unsafe_code`, and the core has no need of it. This crate is the
+# boundary between a wasm linear memory a host owns and a Rust slice, and that conversion is
+# `unsafe` by definition: the compiler cannot check a pointer a JavaScript program made. The
+# lints below are the workspace's minus that one, and every `unsafe` block in `src/lib.rs`
+# carries the `# Safety` note the lint rules ask for.
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Every one of these three is a pointer or a length crossing the boundary, which is the crate.
+not_unsafe_ptr_arg_deref = "allow"
+ptr_as_ptr = "allow"
+cast_ptr_alignment = "allow"

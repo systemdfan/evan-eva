@@ -62,8 +62,15 @@ nothing for any other kind (`functions/0x100044d0.c:20`-`:30`). The 12 bytes are
 | box colour | — | `S+0x31`…`S+0x34` | the drop-box/shadow fill; its alpha byte is swapped for the mean of the two fill alphas while drawing (§5.4) |
 | pen colour | — | `S+0x35`… | kind 3 reads its pen colour here, not from colourRef 2 |
 
-Each colourRef is a little-endian `COLORREF` plus an alpha byte: byte 0 = blue, 1 = green, 2 = red,
-3 = alpha. **Alpha never travels with the brush**: `CreateSolidBrush` is fed a colour whose top byte
+Each colourRef is a `COLORREF` plus a fourth byte, and **byte 0 is red**: the plug-in hands the group to
+`CreateSolidBrush` after a shuffle that keeps bytes 0, 1, 2 in the same bit positions
+(`functions/0x1001a340.c:20`-`:27`, and `functions/0x1001a3d0.c:20`-`:28` is the same shuffle with the
+fourth byte left in place), and a `COLORREF` is `0x00BBGGRR` — so byte 0 = red, 1 = green, 2 = blue,
+3 = alpha. `difc` agrees (`research/prior-art/difc/struct.html:43`, "use windows' define, [0]:r(ed),
+[1]:g(reen), [2]:b(lue), [3]:a(lpha)"), which is also what `body::Colour` stores. An earlier revision of
+this line had bytes 0 and 2 the other way round; the pen-style bucket of §5.7 is what made the mistake
+look plausible, because it overwrites byte 2 whichever channel that is.
+**Alpha never travels with the brush**: `CreateSolidBrush` is fed a colour whose top byte
 has been masked off, and the alpha bytes (`S+0x1d`/`S+0x21` for kind 2, `S+0x28`/`S+0x2c` for kind 3)
 are read separately (`functions/0x1001a340.c:20`, `functions/0x100137d0.c:183`).
 

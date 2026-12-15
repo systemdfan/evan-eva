@@ -13,9 +13,12 @@ what it rests on, and what is still guesswork.
 | `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
 | `python tools/terminator_stats.py` | the terminator pair is `ff ff` in all 14 files, and nothing trails it |
 | `python tools/framing_golden.py --check` | 14 of 14 golden framing rows agree with `src/eva`, the Python oracle |
-| `cargo test --workspace` | 128 tests: the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the frame-plan suite transcribed line-by-line from the pair walk and the blend, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, and 2 000 mutants of every small file per run without a panic |
-| `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml` |
+| `cargo test --workspace` | 209 tests, all passing: 129 in the core - the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the frame-plan suite transcribed line-by-line from the pair walk and the blend, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, and 2 000 mutants of every small file per run without a panic; 38 in `evan-view`, which is where the reports, the JSON documents, the SVG's units and the claims a `check` makes are pinned; 26 in `evan-cli`, including that the usage page still names every switch the parser reads; and 16 in `evan-wasm`, which is where the boundary's numbers are |
+| `evan check` over the corpus | 14 of 14 files exit 0 with `verdict held`, so the terminator, the byte-exact rewrite, the absence of resynchronisation, a declared level and the absence of trailing bytes hold on every file here - and the same 14 answer the wasm module's `check` verb with `"ok":true`, which is the same rule, not a second one: see `evan_view::check` |
+| `node crates/evan-wasm/smoke.mjs` | 40 checks against a real `--profile wasm` module, through the five exports and nothing else: sizing a document with no buffer, freeing what `eva_alloc` gave, a drawing, a document, an unknown verb, a moment past the end |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml`, and `evan-wasm` restates that list minus `forbid(unsafe_code)` because a pointer crossing a linear memory is the crate |
 | `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
+| `cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm` | builds, 207933 bytes. The profile is a measurement: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` at `opt-level` `z`/`s`/`2`/`3` gave 214912/207933/207933/207933 against the 209538 plain `--release` gives, so `s` is kept and `z` - the biggest of the five - is not. What the module is made of is `std`'s formatting and panic paths, which is why the size moves at all with a flag that changes nothing about these three crates |
 
 The Rust record layer makes two claims, and both are checked against every record of
 every sample rather than against hand-written expectations: `Body::decode(record).encode()`
@@ -151,6 +154,18 @@ disagreement is written down. A few are listed below.
   files, where nothing is hidden (`H+0x24` is 0 everywhere, no `'z'` record) and the
   longest file is 86 pages / 85 frames (`python tools/page_stats.py`).
 
+- **One reading, spelled once.** The two front doors print the same words because one function
+  writes them: `evan_view::text::reading` is the only place the sentence about *how a file was read*
+  exists, and `evan_view::json::file` and `evan_view::json::dump` carry the same fact as a `"read"`
+  object. `evan check` and the wasm module's `check` verb are both thin wrappers over
+  `evan_view::check::Check`, which is where that stops being a nice thought: while each door kept its
+  own list of claims they drifted - one counted a scene with no frames and an assumed level, the
+  other did not - so a file could be clean at a terminal and refused in a page. `Check::problems` is
+  the exit status and the `"ok"` field, one rule; `Check::notes` is what the file asked for that this
+  build cannot do, and changes neither. `crates/evan-view/tests/check.rs` pins both halves, and the
+  two places the doors had drifted: bytes past the terminator are a framing problem and *not* a
+  rewrite that differs, and a walk that never found the terminator counts its unread bytes once.
+
 ## Still open
 
 1. **Inline resources.** `python tools/blob_stats.py` classifies all 280 of them:
@@ -201,6 +216,28 @@ disagreement is written down. A few are listed below.
    named by 9VAe and skipped by the dispatcher; `g` (146 occurrences, always
    followed by `'L'`) is skipped too. Their meaning is 9VAe's group number and is
    not part of this plug-in's behaviour.
+9. **The motion-graph sampler.** A frame node's graph index selects a table, and
+   `FUN_1000d130` fills that table by handing `FUN_10001c30` an output address of
+   `(int)param_1 + 0x1da` beside the entry count and an out parameter
+   (`functions/0x1000d130.c:48-50`). Whether `0x1da` is where the sampled weights begin
+   or the cursor they are written through is the one thing standing between this build
+   and a remapped weight curve, and the pseudocode supports both readings. Until it is
+   settled the core carries `Needs::MotionTable` on any item whose node names a graph,
+   `plan` blends linearly across the pair, and the SVG backend says so in
+   `data-eva-needs` rather than drawing a curve nobody has confirmed. A running process
+   reading the table's entries after opening a file with a `'Q'` record - the record
+   whose objects land in list 7 - settles it in one step.
+10. **The module's size.** `evan_wasm.wasm` is 207933 bytes, and the profile it is built with
+   (`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `opt-level = "s"`) is the smallest of the
+   five measured - 214912 at `z` and 209538 at plain `--release`, both recorded in `Cargo.toml` and
+   in the table above. That the *biggest* file came from the flag whose whole job is making the
+   smallest one says these three crates' code is not what the bytes are: a `no_std` core with no
+   dependencies contributes what the reports print, and the rest of the module is `std`'s formatting
+   machinery and panic paths, reached through `format!` from `evan_view`. Shrinking it means feeding
+   less formatting into it - writing the documents through a small integer formatter rather than
+   `core::fmt`'s general one is the first step - and nothing here has measured what that would save,
+   so the number above is a starting point and not a budget. Nobody is loading this module over a
+   slow link yet, which is why it is open work rather than a blocker.
 
 ## Recorded disagreements
 

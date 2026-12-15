@@ -21,6 +21,14 @@ jobs:
       - run: cargo test --workspace
       # The core has to build where there is no operating system.
       - run: cargo build -p evan-format --target wasm32-unknown-unknown
+      # ... and the module built for that target has to answer from it, through the five
+      # exported functions and nothing else. The four committed samples are enough: this step is
+      # about the boundary, not about the corpus.
+      - run: cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node crates/evan-wasm/smoke.mjs
 
   oracle:
     runs-on: ubuntu-latest

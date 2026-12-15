@@ -6,7 +6,7 @@
 //!
 //! > EVA / Extended Vector Animation is a format introduced by Sharp; this
 //! > project is an independent implementation and is not affiliated with or
-//! > endorsed by Sharp.
+//! > endorsed with Sharp.
 //!
 //! The format was reconstructed from `npeva32.dll` Ver. 2.81, the 32-bit NPAPI
 //! plug-in that played `.eva` files; [`docs/`] holds the reconstruction and every
@@ -72,7 +72,8 @@ pub use builder::Builder;
 pub use error::Error;
 pub use framing::{
     fixed_payload_length, iter_records, parse, parse_header, payload_length, Header, Record,
-    Status, Stream, EMBEDDED_MAGIC, LOWERCASE, MAGIC, TAG_BINARY, TAG_END, TAG_RESYNC, TAG_VERSION,
+    Status, Stream, Walk, EMBEDDED_MAGIC, LOWERCASE, MAGIC, TAG_BINARY, TAG_END, TAG_RESYNC,
+    TAG_VERSION,
 };
 pub use level::Level;
 pub use scene::{
