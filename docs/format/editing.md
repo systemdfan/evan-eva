@@ -1,0 +1,210 @@
+# Editing an EVA file
+
+Status: **this build's own rule.** `npeva32.dll` only ever reads a file — there is no
+write path in the binary to recover, so nothing here claims to be what Sharp's own
+tools did. What *is* recovered is the constraint a changed file has to satisfy,
+because it is the same framing the plug-in reads (`docs/format/framing.md`), and that
+constraint is what this page describes, what `crates/evan/src/edit.rs` implements and
+what `crates/evan/tests/edit.rs` pins on all fourteen samples.
+
+The rule is `evan_format::edit`: `(bytes, changes) -> bytes`, one function, no side
+effects. `evan edit` and the wasm module's sixth verb are both thin wrappers over it,
+and neither has a rule of its own — the same reason `check` is in `evan_view`
+(`docs/STATUS.md`, "One reading, spelled once").
+
+## The unit is a record, and its address is its offset
+
+```
+record := tag:u8 attr:u8 payload:LENGTH(tag, attr)      framing.md
+```
+
+A change names a byte offset, and that offset has to be one the walk stopped at —
+`Record::offset` from `evan_format::parse`, which is also `Object::offset` for the
+object that record created and the number `evan dump` prints in its first column.
+One number, three names, no translation table to drift.
+
+There is no "object 4" to point at, because EVA has no object 4. An object's number
+is its position in a 1-based walk of its type list
+(`functions/0x10004020.c:26-38`, `docs/records-objects.md`), so the *only* stable
+address in a file is a byte position. That is also the price of this design, and
+§"What a patch does not do" is about it.
+
+## The three changes
+
+| change | what it does | what it costs |
+|---|---|---|
+| `remove <offset>` | takes the record out | `-(2 + LENGTH)` |
+| `replace <offset> <tag> <attr> <body>` | writes over the record, all three of its parts | `±Δ(2 + LENGTH)` |
+| `insert-after <offset> <tag> <attr> <body>` | puts a new record immediately after it | `+(2 + LENGTH)` |
+
+`LENGTH` is the framing table (`dispatcher:74-108`, reproduced by
+`evan_format::payload_length`), so the size of a change is decided by the bytes of the
+new record and never stated separately. There is deliberately no length field in a
+patch: a patch that could name a length other than its own payload's would be two
+facts about one record, and only one of them can be true.
+
+`insert-after` is the interesting one, because it is the one the format actually
+offers. A record does not address an object: `"'X` at this point in the stream", and
+every object created after it inherits. So "make the third shape red" is not one
+operation in EVA, and an editor that pretends otherwise will write a file the plug-in
+reads differently from the way the editor's own preview does. `replace` covers the
+cases where a record's own fields are the thing to change — a `'P`' duration, an `'I`'
+page size, an `'X`' colour that every later object should have inherited anyway.
+
+## What moves
+
+Nothing but the splice point and the bytes after it.
+
+* **The header is copied byte for byte**, not re-rendered. The producer's name bytes
+  are the producer's (`open:33-100` reads only the first three), and an offset that
+  names a header byte names no record, so it is refused rather than silently applied.
+* **The bytes between records are copied byte for byte.** Those are the `0x00` bytes
+  the walk dropped to realign (`dispatcher:77-88`), and they belong to the file rather
+  than to either neighbour: a removal never takes one with it. `crates/evan/tests/edit.rs`
+  pins this on a file with a resynchronisation byte.
+* **The terminator and everything after it is copied byte for byte** — the second
+  terminator byte whatever it was (`terminator_stats.py`: `ff ff` in all fourteen, and
+  9VAe's own `ff 00` reads too), and any trailer a writer appended past it. A patch
+  cannot name a trailer byte, because the walk never stopped there.
+* **Every later record keeps its exact bytes** and shifts by the sum of the changes
+  before it. That is what makes a patch safe to reason about: `replace` is the only
+  change that can be made in place, and its offset is the one number in a patch that
+  means the same thing before and after it.
+
+## What is checked, and in which order
+
+The order matters, because the first refusal a person sees is the one they get to fix.
+
+1. **Does the offset name a record?** Every change is matched against the walk before
+   anything is written. An offset that names no record is `NotARecord`, even when it is
+   a legal byte in the middle of a blob — a change that silently did nothing is worse
+   than one refused.
+2. **Does any record get two changes?** `Overlap`. Two changes on one offset is
+   whichever one the writer did not mean.
+3. **Is each new payload the length its own tag and attribute promise**
+   (`dispatcher:74-153`)? The table for every tag but one; for `'b'` the inline header,
+   which is the one length the table does not know.
+4. **Does the result walk, with the record count the patch promises?** The last check
+   is the whole file re-read with the same parser that read the original.
+
+Step 4 is a backstop rather than the working check: steps 1-3 catch everything the
+tests can name, and the two refusals that survive from step 4 (`Framing`,
+`WrongRecords`) exist so that a future gap in steps 1-3 comes out as a refusal instead
+of as a corrupted file.
+
+## The refusals
+
+`EditError`'s `Display` is what both front doors print. It is the one sentence this
+project has about a refused patch, which is why it lives on the kernel's enum and not
+in either door.
+
+| refusal | what it stopped |
+|---|---|
+| `Format` | the bytes never walked, so there is nothing to change. The framing's own refusal, passed through |
+| `NotARecord` | an offset the walk did not stop at — a header byte, a byte inside a payload, a byte past the end |
+| `Overlap` | two changes naming one record |
+| `WrongLength` | a payload that disagrees with the framing table's row for its tag and attribute |
+| `WrongEmbeddedSize` | a `'b`' payload whose inline `size` does not describe the bytes after it. `claimed` is the number in the header and `found` the number that was there, and the equality is exact: the walk's body for `'b`' is the marker, the size and *exactly* `size` bytes (`dispatcher:118-153`) |
+| `NotEmbedded` | a `'b`' body that does not begin with `ff ff 'N' 00` |
+| `Framing` | the patched bytes did not walk. Only step 4 can report this |
+| `WrongRecords` | the patched bytes walked to a different number of records than the patch adds and removes. Only step 4 can report this |
+
+## Order carries no meaning
+
+The walk is over records in file order, and each change is matched where its record is
+met, so `--remove 0x20` before `--insert-after 0x16` is the same patch in the other
+order. Offsets in a patch are always offsets *in the file as it was read*: a patch
+never refers to a position in the result, because the result is what the patch is for.
+
+## Undo, and the one record it will not undo
+
+`insert-after` and then `remove` is always the identity. `remove` and then
+`insert-after` is the identity for every record except a file's **first**: with it gone
+there is no earlier record to name, so the bytes come back *after* what is now first.
+The result is a legal file — `apply` checks that, and only that — with two records the
+other way round.
+
+That is the whole reason a repair tool wants the bytes it removed kept next to the
+patch, which is what an undo stack does anyway. It is also why a patch is worth keeping
+as text rather than as a diff of the file.
+
+`evan edit --self-test` is the one-command version of the first sweep below: it patches
+every record with a copy of itself and requires the file back byte for byte, which is a
+fast answer to "is this file's framing as stable as this build assumes?" (The verb
+arrives with M5b; the sweep has been green since M5a.)
+
+## What a patch does not do
+
+Four limits, and none of them is an oversight.
+
+1. **It does not renumber.** A record that copies an object names its source by
+   1-based position in a type list (`'F`' `'s`' `'U`' `'u`' `'R`' —
+   `functions/0x10004020.c:26-38`, `functions/0x10006110.c:773-790`), and inserting a
+   record that creates an object shifts every later number. Re-numbering them would be
+   a guess about what the dispatcher counts, and for `'D`' tails that guess is still
+   open work (`Needs::CommandMeaning`), so the kernel splices and says so. An editor
+   that inserts an object has to decide whether the file's own numbers still describe
+   the picture it means, and that is a scene-level question — M5c, not this page.
+2. **It does not know levels.** Nothing in the framing table or the splice depends on
+   the level byte, so a patch applies the same way at `0x0100` and `0x0110`. What the
+   bytes *mean* does depend on it — an `'R`' swaps its two indices across that line —
+   so `evan edit` prints the level it read, and a patch reviewed at the wrong level is
+   a patch reviewed at the wrong meaning.
+3. **It does not re-encode anything else.** `encode_stream` writes a stream out of the
+   records it was given and drops the trailer and the resynchronisation bytes; a patch
+   that went `bytes -> stream -> bytes` would lose both. `apply` splices raw bytes for
+   exactly that reason, and `Writer` stays where it is: for rebuilding a file from a
+   scene, not for changing one.
+4. **It does not promise the picture you wanted.** The scene, the frame plan and the
+   drawing are all read *from* the bytes, so the only honest claim a patch can make is
+   the one it does make: the result walks, and here is how. `evan_view::check::Check`
+   over the result is the same check `evan check` runs, and `evan edit --report` is the
+   switch that runs it for you once the verb exists (M5b), which is where the two paths
+   meet.
+
+## The patch as text
+
+One line per change, and the same grammar in both doors, so it lives in the kernel
+(`evan_format::edit::spec`) rather than in either: two doors that each parse their own
+dialect drift, and the drift is invisible until a patch works in one and not the other.
+
+```text
+<line>    ::= <verb> <offset> [ <tag> <attr> <body> ]
+<verb>    ::= remove | replace | insert-after
+<offset>  ::= 0x00000010 | 16
+<tag>     ::= 'L' | L | 0x4c
+<attr>    ::= 0x04 | 4
+<body>    ::= 014000f0 | -
+```
+
+A line whose first character is `#` is a remark; `#` is only a remark in that one
+position, because `'#'` is the format's own first byte and a legal tag — `replace 0x0
+'#' 0 -` is a change. A body of `-` is empty. A tag is accepted in three spellings
+because a person at a shell and a program holding the byte are not writing the same
+thing; `render` prints one of them, and every report in this project prints that one.
+
+```text
+# the page size this file declares is wrong for the monitor it is meant for
+remove 0x00000016
+insert-after 0x0000000c 'X' 11 014000f000000000000000
+```
+
+`evan_format::edit::spec::render` writes the canonical spelling of any patch, so a host
+that sent a sloppy one can read back the one that was applied. `evan edit` and the
+wasm module's sixth verb read and print this grammar rather than their own dialects —
+`docs/STATUS.md` has the milestone note for when each door grew it.
+
+## Where this leaves the corpus
+
+`crates/evan/tests/edit.rs` runs three sweeps over all fourteen files, and they are the
+part of the test suite that could have found a real problem rather than a bug:
+
+| sweep | over | result |
+|---|---|---|
+| replace every record with a byte-exact copy of itself | 8 539 records | 14 of 14 files come back byte for byte |
+| remove each record in turn | 8 539 removals | every result walks, one record short, `size` bytes shorter |
+| insert `'X`' (attribute 11) after every record | 8 539 insertions | every result walks, one record longer, 13 bytes longer, the new record at the old one's end |
+
+Those files include a 3 087-record 1990s production file, 280 inline resources,
+resynchronisation bytes and trailers, so the sweeps are the closest thing this project
+has to a proof that a splice is a splice.

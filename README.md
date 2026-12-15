@@ -43,7 +43,7 @@ them is one core, and beside it the Python implementation the core is verified a
 
 | Path | What it is | License |
 |---|---|---|
-| `crates/evan/` | the core: `no_std`, framing, typed records, the scene and its inheritance, the frame plan and the player events, re-serialisation | MPL-2.0 |
+| `crates/evan/` | the core: `no_std`, framing, typed records, the scene and its inheritance, the frame plan and the player events, re-serialisation, and the record splice that edits a file in place | MPL-2.0 |
 | `crates/evan-cli/` | `evan info`, `pages`, `dump`, `check`, `frame` - the command line, and `--json` and `--svg` for scripts | GPL-3.0-or-later |
 | `crates/evan-view/` | the layer both front doors print from: the text reports, the JSON documents, the SVG backend | MPL-2.0 |
 | `crates/evan-wasm/` | the same reading and drawing as a wasm module, behind `eva_run` and four exports around it | GPL-3.0-or-later |
@@ -52,6 +52,7 @@ them is one core, and beside it the Python implementation the core is verified a
 | `docs/records-objects.md` | the object and style structures the records build, field by field | GFDL-1.3-only |
 | `docs/format/timeline.md` | what a frame is: pages as calls, the node chain and its clock, the key-frame pair, the weight and the blend | GFDL-1.3-only |
 | `docs/draw-path.md` | how a frame is evaluated and drawn: keyframes, motion graphs, colour, GDI calls | GFDL-1.3-only |
+| `docs/format/editing.md` | changing a file without rewriting it: the three record splices, what moves, the patch grammar, what is refused | GFDL-1.3-only |
 | `docs/STATUS.md` | what is confirmed, what is inferred, what is still guesswork | GFDL-1.3-only |
 | `src/eva/reader.py` | the tokenizer - kept as the *oracle* the Rust core is diffed against | GPL-3.0-or-later |
 | `src/eva/decoder.py` | the semantic layer: names, units, clamps, per-tag decoders | GPL-3.0-or-later |
@@ -88,20 +89,24 @@ corpus tests skip whatever is absent. `research/samples/README.md` rebuilds it.
 Four synthetic files (`difc-*.eva`) are committed, so some real bytes are always
 checked.
 
-## The core is four functions
+## The core is five functions
 
 ```
 bytes      -> Stream        framing: the LENGTH table, resync, 'ff' terminator, 'b' resources
 Stream    -> Scene          typed records, the six object lists, style inheritance
 (Scene, n) -> FramePlan     a display list for one frame, plus the events a host must act on
 Scene      -> bytes         byte-exact re-serialisation
+(bytes, patch) -> bytes     the same bytes with records spliced in, over, or out
 ```
 
 Nothing in the core has an effect. The `'D'` commands that make the plug-in jump
 pages, play a sound through MCI or change the zoom leave it as a
 `PlayerEvent` value, because *what to do* about them is the part of the format no
 rendered frame has ever confirmed - as data they are testable, as side effects
-they are not. An editor gets the same `FramePlan` and the same writer for free.
+they are not. An editor gets the same `FramePlan` and the same writer for free,
+and the same splice: a change in EVA is a record at an offset, not a property on an
+object, so `edit::apply` splices bytes and hands back a file the walk still accepts
+(`docs/format/editing.md`).
 
 Three constraints are load-bearing and were set before the first line:
 `no_std + alloc`; integers only - and integers mean two different roundings here,
@@ -123,6 +128,11 @@ and the corpus has no reference renders. What is checkable without them:
 * **Byte-exact round-trip.** `Record::encoded()` reproduces the bytes it came from,
   which catches a wrong length table, a wrong field order or a swallowed field on
   every tag the corpus uses - no renderer involved.
+* **The splice over the same records.** `tests/edit.rs` replaces every one of the
+  corpus' 8 539 records with a copy of itself and demands the file back byte for
+  byte, then removes and then re-inserts each of them and demands the framing rule
+  hold every time. A record layer that only ever reads itself cannot fail that test;
+  an editor can.
 * **Differential test against Python.** `src/eva/reader.py` stays the oracle;
   `tools/framing_golden.py` writes its fingerprints to
   `crates/evan/tests/golden/framing.tsv` and `tests/corpus.rs` compares. Two

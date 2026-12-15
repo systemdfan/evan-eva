@@ -12,7 +12,7 @@ independent implementation and is not affiliated with or endorsed with Sharp.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
-# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 207933 bytes
+# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 183281 bytes
 ```
 
 A whole host in fifteen lines, run against a real build of the module:
@@ -126,14 +126,16 @@ module depends on functions it cannot check exist. So every call starts from the
 no state here to leak, and a page can draw a hundred frames without owning anything between two
 of them.
 
-The module is 207933 bytes at `--profile wasm`, and that profile is a measurement rather than a
+The module is 183281 bytes at `--profile wasm`, and that profile is a measurement rather than a
 default: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` was tried at `opt-level` of
-`z`, `s`, `2` and `3` against plain `--release`, and gave 214912, 207933, 207933 and 207933 against
-the 209538 plain `--release` gives. `opt-level = "s"` is the smallest of the five and `z` is the
+`z`, `s`, `2` and `3` against plain `--release`, and gave 215239, 208275, 183281 and 187659 against
+the 209570 plain `--release` gives. `opt-level = 2` is the smallest of the five and `z` is the
 biggest, which is what it looks like when the bytes are `std`'s formatting and panic paths doing the
 same work through different intrinsics rather than linkage. So the way to shrink the file further
 is to feed less formatting into it, and `docs/STATUS.md` keeps that as open work with these numbers
-in it.
+in it. Each of those five was measured after deleting the artifact and checking the build's exit
+status: an earlier record here had `s` winning because a failed build had left the previous `.wasm`
+in place, and three identical sizes in a row was that failure rather than a finding.
 
 ## Reading order
 

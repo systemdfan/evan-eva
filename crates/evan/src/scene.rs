@@ -365,7 +365,7 @@ pub enum Kind {
     Member = 0x0f,
     /// `'A`': a three-angle animation object; its point view is its key frames.
     Cast = 0x0e,
-    /// '`L`' '`R`' '`F`' '`s`': a polyline, or a curve when its shape byte says so.
+    /// `'L'` `'R'` `'F'` `'s'`: a polyline, or a curve when its shape byte says so.
     Vector = 2,
     /// `'T`' `'U`' `'u`': a string in a box.
     Text = 3,

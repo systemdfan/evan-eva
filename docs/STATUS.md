@@ -13,12 +13,13 @@ what it rests on, and what is still guesswork.
 | `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
 | `python tools/terminator_stats.py` | the terminator pair is `ff ff` in all 14 files, and nothing trails it |
 | `python tools/framing_golden.py --check` | 14 of 14 golden framing rows agree with `src/eva`, the Python oracle |
-| `cargo test --workspace` | 209 tests, all passing: 129 in the core - the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the frame-plan suite transcribed line-by-line from the pair walk and the blend, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, and 2 000 mutants of every small file per run without a panic; 38 in `evan-view`, which is where the reports, the JSON documents, the SVG's units and the claims a `check` makes are pinned; 26 in `evan-cli`, including that the usage page still names every switch the parser reads; and 16 in `evan-wasm`, which is where the boundary's numbers are |
+| `cargo test --workspace` | 245 tests, all passing: 165 in the core - the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the frame-plan suite transcribed line-by-line from the pair walk and the blend, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, 2 000 mutants of every small file per run without a panic, and 31 in `tests/edit.rs` over the new record-splicing path; 38 in `evan-view`, which is where the reports, the JSON documents, the SVG's units and the claims a `check` makes are pinned; 26 in `evan-cli`, including that the usage page still names every switch the parser reads; and 16 in `evan-wasm`, which is where the boundary's numbers are |
+| `crates/evan/tests/edit.rs` over the corpus | three sweeps over all 8 539 records of the 14 files - replace every record with a byte-exact copy of itself, remove each record in turn, insert a 13-byte `'X'` after every record - and every result is what the rule says: the file back byte for byte, one record short and `size` bytes shorter, one record long and 13 bytes longer, walking every time. `docs/format/editing.md` |
 | `evan check` over the corpus | 14 of 14 files exit 0 with `verdict held`, so the terminator, the byte-exact rewrite, the absence of resynchronisation, a declared level and the absence of trailing bytes hold on every file here - and the same 14 answer the wasm module's `check` verb with `"ok":true`, which is the same rule, not a second one: see `evan_view::check` |
 | `node crates/evan-wasm/smoke.mjs` | 40 checks against a real `--profile wasm` module, through the five exports and nothing else: sizing a document with no buffer, freeing what `eva_alloc` gave, a drawing, a document, an unknown verb, a moment past the end |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml`, and `evan-wasm` restates that list minus `forbid(unsafe_code)` because a pointer crossing a linear memory is the crate |
 | `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
-| `cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm` | builds, 207933 bytes. The profile is a measurement: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` at `opt-level` `z`/`s`/`2`/`3` gave 214912/207933/207933/207933 against the 209538 plain `--release` gives, so `s` is kept and `z` - the biggest of the five - is not. What the module is made of is `std`'s formatting and panic paths, which is why the size moves at all with a flag that changes nothing about these three crates |
+| `cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm` | builds, 183281 bytes. The profile is a measurement: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` at `opt-level` `z`/`s`/`2`/`3` gave 215239/208275/183281/187659, against 209570 at plain `--release`, so `2` is kept - the flag that optimises for speed makes the smallest file, and the two that optimise for size make larger ones. What the module is made of is `std`'s formatting and panic paths, which is why the size moves at all with a flag that changes nothing about these three crates. An earlier record here said `s` won at 207933 with `2` and `3` identical to it: that was a rejected `--config` override leaving the previous artifact in place, and `Cargo.toml` keeps the lesson next to the profile |
 
 The Rust record layer makes two claims, and both are checked against every record of
 every sample rather than against hand-written expectations: `Body::decode(record).encode()`
@@ -31,6 +32,20 @@ The corpus is 14 files: 4 synthetic examples from the `difc` documentation,
 written by 9VAe (level 0x0110, two of them carrying 140 inline resources each).
 That is a thin sample for a format with this many optional records: absence of a
 tag here is not evidence a writer never emits it.
+
+### What the corpus still asks for
+
+`evan check --json` answers this for every file, and the answer is worth writing down
+because it says which open items a reader here would actually meet. Scene-level needs
+come from `Scene::unresolved` and are counted per object; `motion-table` is not one of
+them, and the table says where it comes from instead.
+
+| need | files | objects | where it shows up |
+|---|---|---|---|
+| `cast-corners` | 4 - `9vae-stamp`, `9vae-stamp_eng`, `difc-nested`, `M1O47NPI` | 33 | an `'A`' cast between `attr` 12 and 15, whose fourth corner the plug-in leaves at whatever the object already held (open item 5) |
+| `command-meaning` | 3 - `9vae-stamp`, `9vae-stamp_eng`, `M1O47NPI` | 41 | a `'D`' command in the family this build stores but cannot execute - codes `6`, `9`, `0x0c`, `0x0f` (`docs/format/records.md`, "Where this leaves the semantics") |
+| `motion-table` | — | — | never a scene need: `Item::needs` attaches it to a *frame-plan* item whose node names a graph, so `evan check` cannot report it and `evan frame` can. Measured over every frame of every file here: 1 frame of 85 in `9vae-stamp`, 1 of 85 in `9vae-stamp_eng`, 11 of 36 in `M1O47NPI` (open item 9) |
+
 
 ## How the claims are graded
 
@@ -222,22 +237,30 @@ disagreement is written down. A few are listed below.
    (`functions/0x1000d130.c:48-50`). Whether `0x1da` is where the sampled weights begin
    or the cursor they are written through is the one thing standing between this build
    and a remapped weight curve, and the pseudocode supports both readings. Until it is
-   settled the core carries `Needs::MotionTable` on any item whose node names a graph,
-   `plan` blends linearly across the pair, and the SVG backend says so in
-   `data-eva-needs` rather than drawing a curve nobody has confirmed. A running process
-   reading the table's entries after opening a file with a `'Q'` record - the record
-   whose objects land in list 7 - settles it in one step.
-10. **The module's size.** `evan_wasm.wasm` is 207933 bytes, and the profile it is built with
-   (`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `opt-level = "s"`) is the smallest of the
-   five measured - 214912 at `z` and 209538 at plain `--release`, both recorded in `Cargo.toml` and
-   in the table above. That the *biggest* file came from the flag whose whole job is making the
-   smallest one says these three crates' code is not what the bytes are: a `no_std` core with no
-   dependencies contributes what the reports print, and the rest of the module is `std`'s formatting
-   machinery and panic paths, reached through `format!` from `evan_view`. Shrinking it means feeding
-   less formatting into it - writing the documents through a small integer formatter rather than
-   `core::fmt`'s general one is the first step - and nothing here has measured what that would save,
-   so the number above is a starting point and not a budget. Nobody is loading this module over a
-   slow link yet, which is why it is open work rather than a blocker.
+   settled the core carries `Needs::MotionTable` on any *frame-plan* item whose node names a
+   graph — not on a scene object, so `evan check` has no way to report it and `evan frame`
+   does: over every frame of every file here it fires on 1 frame of 85 in `9vae-stamp`, 1 of
+   85 in `9vae-stamp_eng` and 11 of 36 in `M1O47NPI`, which is the only place this build's
+   motion curve is knowingly wrong. `plan` blends linearly across the pair, and the SVG
+   backend says so in `data-eva-needs` rather than drawing a curve nobody has confirmed. A
+   running process reading the table's entries after opening a file with a `'Q'` record - the
+   record whose objects land in list 7 - settles it in one step.
+10. **The module's size.** `evan_wasm.wasm` is 183281 bytes, and the profile it is built with
+   (`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `opt-level = 2`) is the smallest of the
+   five measured - 215239 at `z`, 208275 at `s`, 187659 at `3` and 209570 at plain `--release`, all
+   recorded in `Cargo.toml` and in the table above. That the *biggest* file came from the flag whose
+   whole job is making the smallest one says these three crates' code is not what the bytes are: a
+   `no_std` core with no dependencies contributes what the reports print, and the rest of the module
+   is `std`'s formatting machinery and panic paths, reached through `format!` from `evan_view`.
+   Shrinking it means feeding less formatting into it - writing the documents through a small
+   integer formatter rather than `core::fmt`'s general one is the first step - and nothing here has
+   measured what that would save, so the number above is a starting point and not a budget. Nobody
+   is loading this module over a slow link yet, which is why it is open work rather than a blocker.
+   The measurement is also the one place this repository has caught itself measuring nothing: an
+   earlier record here had `opt-level = "s"` winning at 207933 with `2` and `3` the same size, and
+   the three identical numbers were a rejected `--config` override leaving the previous build's
+   `.wasm` where the next size check would find it. A size that has to be deleted before it is
+   rebuilt is a measurement that can silently repeat itself.
 
 ## Recorded disagreements
 

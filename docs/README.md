@@ -23,6 +23,7 @@ Read in this order:
 | [records-objects.md](records-objects.md) | byte-level layout of every record's payload, and the object kinds and struct fields the records build |
 | [format/timeline.md](format/timeline.md) | what a frame *is*: pages as calls, the node chain and its clock, the key-frame pair walk, the weight formula and the blend |
 | [draw-path.md](draw-path.md) | how a frame is evaluated and painted: keyframe links, motion graphs, style inheritance, the GDI calls |
+| [format/editing.md](format/editing.md) | how a file is changed without being rewritten: the three record splices, what moves and by how much, the patch grammar, what a patch refuses |
 | [STATUS.md](STATUS.md) | what is known, what is inferred, what is still open |
 
 Two rules explain most of the format:
