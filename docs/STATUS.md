@@ -12,7 +12,8 @@ what it rests on, and what is still guesswork.
 | `python tools/decode_stats.py` | 8539 records decoded, 0 exceptions, 3432 objects / 4331 attributes / 340 state / 280 resources / 156 ignored |
 | `python tools/tag_stats.py` | every tag byte in the corpus has either a dispatcher case or a named "no handler" entry |
 | `python tools/terminator_stats.py` | the terminator pair is `ff ff` in all 14 files, and nothing trails it |
-| `cargo test --workspace` | 102 tests: the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, and 2 000 mutants of every small file per run without a panic |
+| `python tools/framing_golden.py --check` | 14 of 14 golden framing rows agree with `src/eva`, the Python oracle |
+| `cargo test --workspace` | 128 tests: the framing suite ported from `tests/test_reader.py`, the typed-record suite ported field-for-field from `tests/test_decoder.py`, the scene suite transcribed line-by-line from the dispatcher, the frame-plan suite transcribed line-by-line from the pair walk and the blend, the corpus diffed against `crates/evan/tests/golden/framing.tsv`, the corpus re-encoded byte for byte, and 2 000 mutants of every small file per run without a panic |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml` |
 | `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
 
@@ -107,21 +108,48 @@ disagreement is written down. A few are listed below.
 
 - **Motion.** Per frame, an object takes the keyframe pair it links to
   (`object+0x08` forward, `object+0x0c` backward), interpolates the frame's objects
-  point by point, and remaps the fraction through the `'Q'` graph whose
-  `struct+0x05` equals the object's `'y'` number (`docs/draw-path.md`). Those two
-  links are the *type list's* `chain_next` and `chain_prev` — the same fields
+  point by point, and — only when the drawn side carries a motion record that one of
+  the frame's `'Q`' draw items matches, matched on `object+0x26` — replaces the
+  weight with a 257-entry table value, using the weight itself as the index
+  (`docs/draw-path.md` §5.9, `docs/format/timeline.md` §8). Those two links are the
+  *type list's* `chain_next` and `chain_prev` — the same fields
   `docs/records-objects.md` documents for the builders — so a keyframe is nothing
   more than the neighbouring object of the same kind on the same list, and a keyframe
-  pair is the object's own two neighbours. Times inside
-  the plug-in are frame counts; centiseconds appear only in the `'P'` record's
-  duration, which is also the wrap period. The one-byte tags land on the object
+  pair is the object's own two neighbours. The walk expects one *frame* per step and
+  gives up when a step is not one frame, which is why a key frame two frames away is
+  drawn alone rather than stretched. Interpolation state is a five-word **pair block**
+  — two objects, two byte-scaled weights and their complement — and only one of its
+  four outcomes computes a weight: the other three copy one object into *both* slots,
+  and blending an object with itself is the identity (`functions/0x100101c0.c:85-96`,
+  `functions/0x1000b300.c:36-38`). Times inside the plug-in are **centiseconds on
+  the node's own clock**: `FUN_1000fac0` stamps each node's start into `node+0x00`
+  while summing the durations the `'P'` records carried, and `FUN_100101c0`'s weight
+  formula is arithmetic on those stamped values
+  (`functions/0x1000fac0.c:80`, `:162-165`; `functions/0x100101c0.c:100-108`). The frame blend
+  divides by 256 *truncating*, so an exact midpoint falls on the drawn side
+  (`functions/0x1000b300.c:40-41`) — not the round-half a derived point gets from the
+  builder. The one-byte tags land on the object
   header, not its data: `'y'` and `'i'` at `H+0x25`, `'z'` sets `H+0x24`, and `'q'`
-  writes `H+0x22` clamped to 7 (`functions/0x10006110.c:965-980`). Style
+  writes `H+0x22` clamped to 7 (`functions/0x10006110.c:965-980`). Which objects share
+  one motion-graph record is decided by `H+0x25`: the first object carrying a number
+  there claims a record and every later object of the same number joins it
+  (`functions/0x100050a0.c:742-778`). Style
   inheritance follows the *type lists*, which no page record ever resets, so the
   first object of a page inherits from the newest object of its kind anywhere
   earlier in the file; and the two header bytes fall back to whatever object was
   current when this one was created, which is a different search again
   (`functions/0x10008730.c:29-47`).
+
+- **A frame is a container node.** Frames are not a separate structure: the show's node
+  chain is the timeline, one node per `'P'` record, made by the rule in
+  `functions/0x10004d50.c:141-161` whose first-page exception means node 0 holds pages 0
+  *and* 1. So `frames == pages - 1`, node `j` carries page `j`'s duration and page
+  `j + 1`'s drawings, a node no `'P'` ever stamped is held for the allocator's 100
+  centiseconds (`functions/0x1000eba0.c:18-22`), and a frame whose gate byte `+0x1b` is
+  non-zero adds nothing to the clock and is never what a moment lands on. `plan.rs` is
+  the model and `docs/format/timeline.md` the prose; the corpus agrees on all fourteen
+  files, where nothing is hidden (`H+0x24` is 0 everywhere, no `'z'` record) and the
+  longest file is 86 pages / 85 frames (`python tools/page_stats.py`).
 
 ## Still open
 
@@ -132,12 +160,14 @@ disagreement is written down. A few are listed below.
    several, the 31-byte reading only covers the 10, and nothing read so far fixes
    red/green/blue order or what the planes mean. The model used here cannot look at
    pictures, which is why `tools/stamp_ascii.py` prints numeric projections instead.
-2. **Time.** Settled since `docs/draw-path.md`: the clock is a frame counter, not
-   centiseconds; each object walks the keyframe pair at `object+0x08`/`+0x0c`
-   between the two frames that bracket the current one. Two mechanisms still need
-   a running process - the `SetTimer` interval that fixes frames per second, and
-   `FUN_1001e170`, whose two `GradientFill` forms cannot be told apart from
-   pseudocode.
+2. **Time.** Settled since `docs/format/timeline.md`: the plug-in's clock is **centiseconds on the
+   file's own timeline**, stamped into each frame node's first word by `FUN_1000fac0` while it sums
+   the durations the `'P'` records carried, and the weight a blend uses is arithmetic on those
+   stamped values (`functions/0x1000fac0.c:80`, `:162-165`; `functions/0x100101c0.c:100-108`). What
+   is *not* recovered is the wall clock: the `SetTimer` interval that fixes frames per second (item
+   7) and the speed factor at `doc+0x12ae`, which no recovered function reads. Between them they own
+   the one argument `plan_with` still takes. A third needs a running process: `FUN_1001e170`, whose
+   two `GradientFill` forms cannot be told apart from pseudocode.
 3. **`'A'`'s affine mapping.** The field layout and the three angles are
    confirmed; the order in which they are applied comes from `difc` alone and has
    never been checked against a rendered frame.

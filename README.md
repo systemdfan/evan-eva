@@ -27,11 +27,12 @@ core is verified against; the `evan` command line is milestone M4.
 
 | Path | What it is | License |
 |---|---|---|
-| `crates/evan/` | the core: `no_std`, framing, typed records, re-serialisation (scene, time and the display list are M2 and M3) | MPL-2.0 |
+| `crates/evan/` | the core: `no_std`, framing, typed records, the scene and its inheritance, the frame plan and the player events, re-serialisation | MPL-2.0 |
 | `crates/evan-cli/` | `evan info`, `dump`, `frame`, `check` *(arriving with M4)* | GPL-3.0-or-later |
 | `docs/format/framing.md` | the byte-exact record stream: lengths, terminator, resync, embedded resources, header | GFDL-1.3-only |
 | `docs/format/records.md` | the tag dictionary - what every record does, with a pseudocode line citation each | GFDL-1.3-only |
 | `docs/records-objects.md` | the object and style structures the records build, field by field | GFDL-1.3-only |
+| `docs/format/timeline.md` | what a frame is: pages as calls, the node chain and its clock, the key-frame pair, the weight and the blend | GFDL-1.3-only |
 | `docs/draw-path.md` | how a frame is evaluated and drawn: keyframes, motion graphs, colour, GDI calls | GFDL-1.3-only |
 | `docs/STATUS.md` | what is confirmed, what is inferred, what is still guesswork | GFDL-1.3-only |
 | `src/eva/reader.py` | the tokenizer - kept as the *oracle* the Rust core is diffed against | GPL-3.0-or-later |
@@ -78,9 +79,13 @@ rendered frame has ever confirmed - as data they are testable, as side effects
 they are not. An editor gets the same `FramePlan` and the same writer for free.
 
 Three constraints are load-bearing and were set before the first line:
-`no_std + alloc`; integers only, including `(a + 1 + b) / 2` interpolation, which
-rounds half up the way the plug-in does and would silently disagree on floats; and
-Shift-JIS text stays `&[u8]`, because a byte-exact writer must not lose bytes.
+`no_std + alloc`; integers only - and integers mean two different roundings here,
+because the plug-in has two: a *derived* point, the third corner of a `'K`', is
+`(a + 1 + b) / 2`, while a *blended* one between two key frames divides by 256
+truncating, so an exact midpoint falls on the drawn side. A core that used one of
+them for both would silently disagree on half of all frames, and floats would
+disagree on more; and Shift-JIS text stays `&[u8]`, because a byte-exact writer
+must not lose bytes.
 Format level is a type, [`Level`], whose every predicate cites the pseudocode line
 that motivated it - so "what does level `0x0101` mean?" is answerable from one file
 instead of from twelve scattered comparisons.

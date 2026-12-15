@@ -517,9 +517,14 @@ impl List {
 pub struct Flags {
     /// `H+0x22`: written by `'q`' clamped to 7, inherited otherwise.
     pub graph_select: u8,
-    /// `H+0x24`: set by `'z`', and set for every object while the level is below 3
-    /// (`functions/0x10003b50.c:40`).
-    pub legacy: bool,
+    /// `H+0x24`: the draw path's visibility byte - an object is skipped while it is
+    /// non-zero, and only in animated mode (`functions/0x100162b0.c:59`, `:118`). `'z`'
+    /// sets it (`functions/0x10006110.c:1058-1061`) and the allocator stores `level < 3`
+    /// into it (`functions/0x10003b50.c:40`), which is 0 for every level a file in the
+    /// corpus uses. Below level 4 the page evaluator overwrites it for every object of
+    /// every node from its own partner test (`functions/0x100050a0.c:77-89`), which
+    /// [`crate::plan`] replays; above it, what is stored here is what the draw path sees.
+    pub not_drawn: bool,
     /// `H+0x25`: written by `'i`' and `'y`', inherited otherwise.
     pub time_number: u8,
 }
@@ -1130,6 +1135,13 @@ pub enum Needs {
     /// the behaviour is the next layer's, and `docs/STATUS.md` lists which codes have
     /// been read in the render path.
     CommandMeaning,
+    /// The 257-entry table a `'Q`' graph stands for. A blended item whose weights a
+    /// graph would remap cannot be finished without it, and the sampler that makes it -
+    /// `FUN_1000d130`, which forces every graph point to a curve point and hands the list
+    /// to the same routine the `'Q`' renderer uses (`functions/0x1000d130.c:26-51`) - is
+    /// not reimplemented here. `docs/draw-path.md` has the call chain, and
+    /// [`crate::plan::Weights::remapped`] is the hook a caller that has a table uses.
+    MotionTable,
 }
 
 /// How a scene is built, for the handful of behaviours that depend on who is asking.

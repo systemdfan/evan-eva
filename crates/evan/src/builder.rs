@@ -955,7 +955,7 @@ impl<'a> Builder<'a> {
             // `'z`': the legacy flag (`dispatcher:1058-1062`).
             b'z' => {
                 let object = &mut self.scene.objects[index];
-                object.flags.legacy = true;
+                object.flags.not_drawn = true;
                 true
             }
             _ => false,
@@ -1459,7 +1459,7 @@ impl<'a> Builder<'a> {
         object.attached = self.policy.has_container;
         // `FUN_10003b50.c:40`: the allocator itself decides the legacy flag from the
         // level, before any record has said anything about this object.
-        object.flags.legacy = self.scene.level.marks_objects_legacy();
+        object.flags.not_drawn = self.scene.level.marks_objects_legacy();
         self.scene.objects.push(object);
         self.open_page().objects.end = self.scene.objects.len();
         if let Some(position) = position {

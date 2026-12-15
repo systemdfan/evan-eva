@@ -34,7 +34,7 @@ already a byte offset, and where it printed `ptr[2]` the byte offset is `2 * siz
 | `doc` | the document block; entry points receive it as `param_1`. |
 | `renderer` | `*(int *)(doc + 0xc)` — the GDI-side block (`functions/0x10002ee0.c:26`). |
 | `page` | page block: `page+4` = keyframe-record list (`page+8` copied in at `functions/0x100050a0.c:64`-`:66`), `page+8` = frame list, `page+0x10`/`+0x12` = x/y scale shorts. **The `+4`/`+8`/`+0x10`/`+0x12` layout is the reader's `param_2`** — `FUN_10004350` calls `FUN_10004d50(doc, page, 0)` (`functions/0x10004350.c:23`) and `'I'` writes that same `+0x10`/`+0x12` pair, so this is the block the record layer calls the `show` (`docs/format/records.md`); it also carries `'B'`'s `+0x114`–`+0x11c` and `'Z'`'s `+0x122`. |
-| `frame` | frame block: `frame+0xc` = primary object list, `frame+0x10` = secondary list, `frame+0x18` = frame number, `frame+0x1e` = draw-item list head, `frame+0x24`/`+0x28` = the frame's kind-9/kind-0xc object, `frame+0x1b` = gate byte (`functions/0x100050a0.c:712`, `:715`, `:794`; `functions/0x1000fac0.c:94`, `:119`, `:130`, `:136`, `:147`, `:162`). |
+| `frame` | frame **node**: `frame+0x00` = its start on the file's own clock, `frame+0xc` = primary object list, `frame+0x10` = secondary list, `frame+0x18` = frame number, `frame+0x1c` = duration, `frame+0x1e` = draw-item list head, `frame+0x24`/`+0x28` = the frame's kind-9/kind-0xc object, `frame+0x1b` = gate byte; full table in §3.6 (`functions/0x100050a0.c:712`, `:715`, `:794`; `functions/0x1000fac0.c:80`, `:94`, `:119`, `:130`, `:136`, `:147`, `:162`). |
 | `H` | object header: `H+0x18` = kind byte, `H+0x1a` = style pointer, `H+0x08`/`+0x0c` = doubly-linked chain, `H+0x14` = singly-linked chain, `H+0x10` = owning frame (`functions/0x100050a0.c:90`, `:92`, `:808`-`:815`, `:596`, `:657`). |
 | `struct` | one **point record** of the object: `FUN_1000b840(H, i)` returns the i-th, **stride 5 bytes** — x at +0, y at +2, flag byte at +4 — first point at `S+0x2a` (kind 2, `functions/0x1000b840.c:25`), `S+2` (kind 7, `:66`), `S+0`/`S+5` (kind 0xc, `:71`-`:74`), `S+0x5d` (kind 0xe, `:79`); coordinates are clamped to ±32000 (`functions/0x1000b300.c:43`-`:56`). |
 | `S` | the object's **style record** = `*(int *)(H + 0x1a)` (`functions/0x100044d0.c:23`, `functions/0x1000f260.c:22`, `functions/0x100137d0.c:49`-`:50`). |
@@ -80,10 +80,13 @@ two fill alphas is not `0xff` (`functions/0x100137d0.c:179`-`:188`). Fully opaqu
 `functions/0x10013dc0.c:26`).
 
 **Between keyframes.** The two keyframes of an object stay two objects; nothing is materialised until
-draw time. Geometry (`FUN_1000b300`) and colour (`FUN_1000afe0`) are then blended with **the same two
-byte-scaled weights** `ctx+0x0c` / `ctx+0x10`, and those weights are not a clock fraction: they are a
-257-entry table lookup keyed by the object's frame offset, the table belonging to the `'Q'` motion
-graph the object was attached to in §3.5 (§5.8-§5.10).
+draw time. The draw walker finds the pair with `FUN_100101c0`, which walks the object's own chain one
+node per step and computes a weight from the two nodes' stamped start times, and geometry
+(`FUN_1000b300`) and colour (`FUN_1000afe0`) are then blended with **the same two byte-scaled weights**
+`ctx+0x0c` / `ctx+0x10` — which, when the object is not inside a `'Q'` motion graph, *are* the pair
+block's own `[3]`/`[4]`, seeded by the caller from its playhead offset. Inside a motion graph that
+weight is used as an index into a 257-entry table and replaced (§5.8-§5.10). The pair block, the weight
+formula and what each of its four flags means is in [timeline.md](format/timeline.md).
 
 **The evaluator.** `FUN_100050a0` is not a tween engine. It releases the previous frame's handle,
 publishes `page+8` into `page+4`, runs a **legacy pass that only executes for format level < 4**
@@ -91,10 +94,11 @@ publishes `page+8` into `page+4`, runs a **legacy pass that only executes for fo
 then renumbers the frames, applies two colour-inheritance rules, allocates group records, and moves
 kinds 7 / 9 / 0xc / 0xf out of the render list. It computes no fractions and draws nothing.
 
-**The builder.** `FUN_1000fac0` re-walks the same tree, per frame captures the current kind-3 text
-colours into `doc+0xfdc`/`doc+0xfe0` and `doc+0xed7`, allocates a 0x20a-byte **draw item** for each
-kind-7 (motion-graph) object, records the frame's kind-9 and kind-0xc objects, and stamps
-`doc+0x10 = GetTickCount()/10`.
+**The builder.** `FUN_1000fac0` re-walks the same tree, stamps each node's start time into its first word
+while accumulating the durations of the ungated ones (`functions/0x1000fac0.c:80`, `:162`-`:165`), per
+frame captures the current kind-3 text colours into `doc+0xfdc`/`doc+0xfe0` and `doc+0xed7`, allocates a
+0x20a-byte **draw item** for each kind-7 (motion-graph) object, records the frame's kind-9 and kind-0xc
+objects, and stamps `doc+0x10 = GetTickCount()/10`.
 
 ---
 
@@ -252,25 +256,60 @@ partner. **Inferred:** `H+0x22` is a motion-graph slot index and `H+0x21` a keyf
 also the write side of the draw-time lookup: `FUN_1000e760` matches `H+0x26` against the draw item's
 `+0x206` to find the interpolation weights for the object (§5.9).
 
-### 3.6 The 0x2c-byte per-frame record
+### 3.6 The frame node, and the routine that puts objects on it
 
-`FUN_1000ea60(H, prev, frame, mode)` allocates 0x2c bytes and fills (`functions/0x1000ea60.c:42`-`:67`):
+**Corrected 2026-12-15.** An earlier version of this section described `FUN_1000ea60` as a
+0x2c-byte "per-frame record" builder and tabulated offsets read off it. It builds nothing:
+the routine allocates nothing, and the only 0x2c-byte allocation in the dump is the frame
+node itself. What §3.6 was trying to reach is two things, and both are now confirmed.
 
-| offset | value |
-|---|---|
-| `+0x02` | `(byte)mode` — `1` from `FUN_100050a0:825`, `0` from `FUN_10004d50` |
-| `+0x04` | `H`, the owning object |
-| `+0x08` | `prev` record; the return value is linked as `prev+0xc` (`:57`, `:62`-`:64`) |
-| `+0x10` | 0 |
-| `+0x12` | `*(short *)(H + 0x21)` — the chain id from §3.5 |
-| `+0x14` | `*(short *)(frame + 0x18)` — the frame number from §3.3 `:794`; or `*(short *)(doc + 0x12a4)` when there is no frame (`:27`, `:33`) |
-| `+0x1e`, `+0x22`, `+0x2a` | 0 |
-| `+0x24`, `+0x26` | `*(short *)(H+8)`, `*(short *)(H+0xc)` |
+**Confirmed, the node.** `FUN_1000eba0(doc)` allocates 0x2c bytes and writes one field — a
+duration of 100 at `node+0x1c` (`functions/0x1000eba0.c:18`-`:22`). That is the whole of the
+initialisation; every other field is stamped later, by the driver that made the node
+(`functions/0x10004d50.c:141`-`:161`: its number and its duration) or by the builder
+(`functions/0x1000fac0.c:80`, `:83`-`:84`, `:129`-`:137`, `:161`-`:173`: its clock, the two carried
+object slots, the gate carry, the prepared byte and the tail link). A node that no `'P'` ever stamped keeps the
+100, which is `plan::DEFAULT_HOLD_CS`. The fields the core reads:
 
-`FUN_1000f210(page, frame)` looks a record up by frame number: it walks `*(page+4)+8`, compares
-`rec+0x14` with the frame's `+0x18`, and returns the object in `rec+4`
-(`functions/0x1000f210.c:16`-`:25`). `doc+0x12a4` is the page duration, written by the loader at
-`functions/0x10006110.c:748`/`:754`.
+| offset | width | holds | written |
+|---|---|---|---|
+| `+0x00` | int | this node's start on the file's own clock, in centiseconds | `functions/0x1000fac0.c:80` |
+| `+0x04` | ptr | next node — `FUN_1000f210` *is* this read (`functions/0x1000f210.c:21`-`:23`) | the chain |
+| `+0x08` | ptr | previous node, the link the walk to the tail follows | `functions/0x1000eaf0.c:18`-`:28` |
+| `+0x0c` | ptr | head of the **draw list** | `FUN_1000ea60`, below |
+| `+0x10` | ptr | head of the **side list** | `FUN_1000ea60`, below |
+| `+0x14` | ptr | last node of the run | `functions/0x1000fac0.c:161`, `:173` |
+| `+0x15` | byte | "prepared" | `functions/0x1000fac0.c:172` |
+| `+0x18` | short | the frame number, 1-based — and 16-bit, so it wraps | `functions/0x100050a0.c:794`-`:795`, `functions/0x10004d50.c:158`-`:160` |
+| `+0x1b` | byte | the gate, left by `'D`' codes `0x0f`/`0x10`/`0x11` | `functions/0x10008170.c:244`-`:267` |
+| `+0x1c` | short | the duration, default 100 | `functions/0x1000eba0.c:22`, `functions/0x10004d50.c:159` |
+| `+0x1e` | ptr | head of the kind-7 draw-item list, chained at `item+0x202` | built `functions/0x1000fac0.c:139`-`:155`, its items' `+0x206` cleared each pass `:85`-`:91` |
+| `+0x22` | short | the gate carry | `functions/0x1000fac0.c:164`, `:167` |
+| `+0x24`, `+0x28` | ptr | this node's kind-9 object (style byte 8 = `0x0b`) and kind-`0x0c` object, **carried forward** from the previous node when this one has neither | carry in `functions/0x1000fac0.c:83`-`:84`, found `:129`-`:137` |
+
+`crates/evan/src/plan.rs` is the model these became; `docs/format/timeline.md` is the prose.
+
+**Confirmed, the attach routine.** `FUN_1000ea60(obj, anchor, parent, list)` links one object
+into one of a node's two lists (`functions/0x1000ea60.c:20`-`:70`):
+
+```
+if (obj == 0) return;                                       // :20
+if (parent == 0) parent = obj->parent;                       // :21-:23  so it doubles as a move
+obj->parent = parent;                                        // :24      obj+0x10
+head = (list == 0) ? parent+0xc : parent+0x10;                // :31, :38, :57, :62
+if (anchor == 0)   append at the tail, or become the head;    // :25-:52
+else if (anchor == -1) insert at the head;                    // :55-:65
+else               insert directly after anchor;              // :67-:69
+```
+
+Siblings link through `obj+0x14`, the link every walk in the draw path steps on
+(`functions/0x100162b0.c:55`-`:114`). `list` is the argument that decides draw list or side
+list, so §3.3's moves of kinds 7, 9, `0x0c` and `0x0f` are this routine with `list` non-zero,
+and a placeholder changes list by being re-attached under the list its key-frame pair resolved
+to (`functions/0x100050a0.c:802`-`:805`).
+
+`doc+0x12a4` is the page duration, written by the loader at `functions/0x10006110.c:748`/`:754`
+and copied onto the node at `functions/0x10004d50.c:159`.
 
 ### 3.7 What the evaluator does *not* do
 
@@ -342,8 +381,11 @@ Per frame:
    `FUN_1000d130` emits the object's polyline into the renderer's point array, stores the item at
    `state+0x15c` and links `item+0x206 = *(H+0x26)`
    (`functions/0x1000d130.c:28`-`:51`; see §5.9 for why that field is the interesting one).
-5. A per-frame offset accumulator: gated by `byte(frame+0x1b)`, `local_38 += *(short *)(frame+0x1c)`
-   and `*(short *)(frame+0x22) = carry` (`:162`-`:169`).
+5. The clock: `local_38` is stamped into `frame+0x00` at the head of each node's iteration (`:80`) and
+   advanced here — `local_38 += *(short *)(frame+0x1c)` only when `byte(frame+0x1b)` is 0, with
+   `*(short *)(frame+0x22) = carry` (`:162`-`:169`). So one pass over the tree turns the durations into
+   the per-node start times the weight formula is computed from (§5.9), and a gated frame shares the
+   clock with the frame after it.
 6. `frame+0x15 = 1` and `frame+0x14 = last item` (`:172`-`:173`).
 
 When the page list runs out: `*(uint *)(doc + 0x10) = thunk_FUN_100198f0()` where
@@ -407,8 +449,8 @@ an interpolation of nothing.
 **Confirmed, the kind-9 arm** (`functions/0x10015e10.c:114`-`:146`) is the only one that changes the
 surface slot: it needs `(mode & 0xff) == 6`, resolves the object's style with
 `FUN_1000f260(obj, 9)`, and for style byte 8 = `0x14` ends in `FUN_10010450(param_2, style+9, param_3)`
-writing `param_8+0x38`, for style byte 8 = `0x1f` in `FUN_1000f210(param_2, param_3)` (the 0x2c-record
-lookup of §3.6) with `-1` when nothing is found (`functions/0x10015e10.c:139`-`:143`). Both branches first call
+writing `param_8+0x38`, for style byte 8 = `0x1f` in `FUN_1000f210(param_2, param_3)` (the next-node read
+of §3.6) with `-1` when nothing is found (`functions/0x10015e10.c:139`-`:143`). Both branches first call
 `FUN_100167e0` and then set `state+0x11e = 2` and `FUN_10022430(state, 1)` (`functions/0x10015e10.c:115`-`:124`).
 
 **Not recovered:** the function that walks the page/frame list and calls `FUN_1000e760` + the
@@ -596,9 +638,11 @@ clamp: r < -31999 → -32000 ; r > 31999 → 32000                     // :43-:4
 
 so the blend fraction is carried as a **pair of byte-scaled weights** at `ctx+0x0c` / `ctx+0x10`, and
 the `out` record is `{x, y, flag}` with the flag copied from the source point when only one side
-exists (`:24`-`:25`). Those two slots are filled by exactly one function, and it is not a timer.
+exists (`:24`-`:25`). Note what `ctx` is: the callers pass a scratch array *and* the pair block, and
+`FUN_1000e760` returns whichever of the two it ends up using (§5.9), so on the common path `ctx+0x0c`
+and `ctx+0x10` **are the pair block's own `[3]` and `[4]`** — one structure, read by both.
 
-### 5.9 Where the weight pair comes from — the `'Q'` table, not the clock
+### 5.9 Where the weight pair comes from — the pair block, the `'Q'` table, and the caller's offset
 
 **Confirmed.** `FUN_1000e760(state, ctx, pair, flag)` is the only writer of `ctx+0x0c`/`ctx+0x10`
 (`functions/0x1000e760.c:91`-`:92`):
@@ -621,19 +665,41 @@ else:
 ctx[3] = w ;  ctx[4] = 0x100 - w                         →  ctx+0x0c, ctx+0x10         // :91-:92
 ```
 
-So **the interpolation fraction is a table lookup, not a clock fraction**: the caller writes the
-frame offset into `ctx+0x0c` and gets back `(w, 256−w)` from a table that belongs to the `'Q'` motion
-graph the object is attached to. `flag` at the only kind-2/kind-3 call site is
-`(param_4 & 0xff) == 6`, i.e. the text render mode (`functions/0x10015e10.c:102`); the caller also
-seeds three context fields with its own arguments just before the call
-(`functions/0x10015e10.c:99`-`:101`), and because `FUN_1000e760` returns the pair block untouched when
-there is no record or no matching item (`:25`, `:29`, `:33`, `:72`), **those seeded weights survive for
-objects outside a motion graph**. Ghidra's stack modelling does not settle which of the caller's
-arguments lands on `+0x0c` — needs live tracing #3.
+So the interpolation fraction is a **table lookup for objects inside a motion graph, and the caller's
+own number for everything else** — and which of the two it is is decided by whether the walk above the
+snippet found an item, not by a mode bit. The mechanism, now that both call sites are read together:
+
+* `FUN_1000e760` returns `param_3`, the **pair block itself**, whenever it finds no record, no owning
+  frame or no matching item (`functions/0x1000e760.c:25`, `:29`, `:33`, `:72`, `:96`); only when it does
+  find one does it copy the block into the scratch array (`:47`-`:51`, `:74`-`:79`), overwrite
+  `scratch[3]`/`scratch[4]` with the table's value (`:91`-`:92`) and return the scratch. Since the blend
+  reads `ctx+0x0c`/`ctx+0x10` (§5.8), on the no-table path it is reading `block[3]`/`block[4]`, which is
+  what the draw walker seeded. **The open question this section used to carry — which caller argument
+  lands on `+0x0c` — is answered: the pair block's third word, seeded by the draw walker.**
+* `FUN_100162b0` seeds `block[3] = param_5`, `block[4] = 256 - param_5`, straight from its own argument
+  (`functions/0x100162b0.c:50`-`:51`) — and hands the same `param_5` to `FUN_100101c0` as the addend of
+  the weight formula (`:60`), so one integer plays both roles there.
+* `FUN_10015e10` normalises first: `block[3] = (param_6 << 8) / max((short)(node+0x1c), 1)`
+  (`functions/0x10015e10.c:79`-`:84`), the playhead offset over the node's own duration, and passes the
+  raw `param_6` to `FUN_100101c0` (`:98`). So the two walkers disagree about the *unit* of the number
+  they are handed — one takes a 0..256 weight, the other a centisecond offset — and the dump has one
+  caller of either, `FUN_1000e5e0.c:17`, which passes 0. Settling which unit the real host passes needs
+  the live trace (#2), and `plan::plan_with` takes the offset as an argument for exactly that reason.
+* Either way the seed only *matters* where nothing overwrote it: every flag but 0 rewrites `block[3]`
+  inside the pair walk (`functions/0x100101c0.c:90`, `:108`, `:135`, `:150`), and flag 0 needs an
+  object with an empty `+0x1a` and no chain, which in practice means a placeholder whose pair ran out.
+
+The two seedings agree numerically whenever the pair is exactly one frame apart and the node's duration
+is 256 units, because then `FUN_100101c0`'s own formula reduces to `offset * 256 / duration`
+(`functions/0x100101c0.c:100`-`:108`) — which is why the divergence has never been noticed.
+
+`flag` at the kind-2/kind-3 call site of `FUN_10015e10` is `(param_4 & 0xff) == 6`, i.e. the text render
+mode (`functions/0x10015e10.c:102`); `FUN_100162b0` passes 1 unconditionally (`functions/0x100162b0.c:65`),
+so the surface that reaches a device always takes the draw-item arm of the lookup.
 
 **Confirmed, the same table is used for the merged style.** The kind-3 merge interpolates one short at
-style `+0x17` with the identical `(w·a + (256−w)·b + 128) >> 8` idiom and caps it at 4000
-(`functions/0x100124e0.c:267`-`:280`).
+style `+0x17` with the *same* truncating idiom — `(r + (r >> 0x1f & 0xff)) >> 8`, no `+128` rounding term
+anywhere — and caps the result at 4000 (`functions/0x100124e0.c:267`-`:280`).
 
 **Confirmed, the item is the table.** `FUN_1000d130(state, item, kind7obj)` is the only writer of the
 0x20a-byte item: it requires kind 7 with a non-zero `H+0x1a` (`functions/0x1000d130.c:26`), copies the
@@ -642,26 +708,36 @@ object's point list into the renderer's point array with flag byte 4 on the firs
 (`:48`), installs `state+0x16f = &LAB_100145c0` (`:49`) and links
 `item+0x206 = *(int *)(H + 0x26)` (`:51`) — the field the builder clears every frame
 (`functions/0x1000fac0.c:85`-`:91`) and the field `FUN_1000e760` matches on. `FUN_1000e420` frees the
-same items (`FUN_10003a80(state, item, 0x20a)`) together with the 0x2c frame block of §3.6
+same items (`FUN_10003a80(state, item, 0x20a)`) together with the 0x2c frame node of §3.6
 (`functions/0x1000e420.c:34`-`:40`, `:54`), which confirms both sizes and the `+0x202` chain. Nobody in
 the corpus writes `item[1]…item[0x100]`, so the table's producer is still open — #3.
 
-### 5.10 Colours interpolate with the same weights
+### 5.10 Colours interpolate with the same weights — in two byte lanes
 
-**Confirmed.** `FUN_1000afe0(ctx, colourRefA, colourRefB)` (`functions/0x1000afe0.c:15`) lerps
-individual bytes of the two keyframes' colour references with the *same* weight pair:
-`w` from `ctx+0x10`, `256−w` from `ctx+0x0c`, `(w·a + (256−w)·b + 128) >> 8`, applied to byte 0
-(`:25`-`:32`), again to byte 1 (`:39`-`:53`) and to byte 3 (`:60`-`:74`), with the clamp
-"result < 1 → 0" and "result > 254 → 255" (`:34`-`:36`, `:46`-`:56`, `:69`-`:77`). Its only consumer is
-the kind-3 text pass, where the arguments are `A.(S+0x2d)` and `B.(S+0x2d)` — colourRef 2 of each
-keyframe — and the result is fed through the render-mode rewrite into the brush and the string draw
-(`functions/0x10016960.c:123`-`:129`).
+**Confirmed.** `FUN_1000afe0(ctx, colourRefA, colourRefB)` (`functions/0x1000afe0.c:15`) blends bytes of
+the two keyframes' colour references with the *same* weight pair the geometry uses — `w` from `ctx+0x10`,
+`256−w` from `ctx+0x0c` — and with the *same* truncating division, `(r + (r >> 0x1f & 0xff)) >> 8`, not a
+round-to-nearest (`:29`-`:31`). What it does not do is lerp a whole colourRef: the function has exactly
+two byte lanes, byte 0 of each argument (`:25`, `:39`, `:48`) and byte 3 (`:60`, `:72`, `:79`), and bytes
+1 and 2 are never read. The clamps are byte clamps, not the ±32000 of §5.8: a result below 1 becomes 0
+and one at or above `0xff` becomes 255 (`:34`-`:36`, `:46`-`:57`), and equal bytes skip the arithmetic
+(`:25`-`:27`, `:39`-`:41`).
+
+Two consumers, both kind 3: the text pass, which calls it on `A.(S+0x2d)` and `B.(S+0x2d)` — colourRef 2
+of each keyframe — and puts the returned `char` straight into the colour handed to the render-mode
+rewrite and the brush (`functions/0x10016960.c:123`-`:129`, again at `:131`-`:134`); and the style merge,
+which calls it four times, once per colourRef at `S+0x1a`, `+0x1e`, `+0x22`, `+0x26`
+(`functions/0x100132e0.c:92`, `:97`, `:100`, `:103`), storing `CONCAT31(extraout_var, result)` each time —
+the blended byte in position 0, the upper three left as Ghidra's unmapped `extraout_var`.
 
 **Ambiguous, flagged not resolved:** Ghidra could not map the output variable of `FUN_1000afe0` — the
 file carries `/* WARNING: Variable defined which should be unmapped: param_1 */` at
-`functions/0x1000afe0.c:13` and the writes appear as `param_1._0_1_ = …`. Which bytes end up in the
-returned `char` therefore has to be settled by a trace (#4); that the *same* two weight slots drive
-colour as drive geometry is certain.
+`functions/0x1000afe0.c:13` and the writes appear as `param_1._0_1_ = …`. It returns one `char`, so what
+the byte-3 lane's value is *used for* has to be settled by a trace (#4); that the *same* two weight slots
+drive colour as drive geometry, and that no byte at all between the two lanes is interpolated, are both
+certain. `plan::Weights::blend_colour` therefore blends byte 0 and byte 3 and copies bytes 1 and 2 from
+the drawn colour — the reading the pseudocode supports — while the alpha claim stays **inferred**, not
+confirmed.
 
 ---
 
@@ -747,15 +823,22 @@ If the earlier snapshot is still wanted, the export must be re-run with the prof
    `FUN_10015e10`/`FUN_100162b0` draw per object, but no recovered function walks the page/frame list
    into them, and no recovered function writes pixels: the only candidate region
    (`0x10024c90`-`0x1002761f`, §8) was recovered as one blob.
-3. **Who supplies the table index, and who fills the table.** §5.9 establishes the mechanism — the
-   frame offset arrives in `ctx+0x0c` and is replaced by `w`/`256−w` read from the kind-7 draw item —
-   but not (a) which caller argument seeds `ctx+0x0c` (`functions/0x10015e10.c:99`-`:101`, Ghidra's
-   stack model is inconsistent there), (b) who writes `item[1]…item[0x100]`, i.e. the motion-graph
-   curve itself, or (c) how `doc+0x12a4` (the page duration, `functions/0x10006110.c:748`/`:754`) and
-   the `GetTickCount()/10` stamp in `doc+0x10` (`functions/0x1000fac0.c:61`) pick the frame pair and
-   offset. (b) is the one number needed to reproduce *when* a frame looks part-way between keyframes.
-4. **`FUN_1000afe0`'s return value.** Ghidra's unmapped output variable (§5.10): which of the lerped
-   bytes form the returned `char`, and whether the caller sees a colourRef or a palette index.
+3. **Who fills the table.** §5.9 establishes the mechanism — the frame offset arrives in `block[3]`, and
+   for an object inside a motion graph it is used as an *index* into the kind-7 draw item, which supplies
+   `w`/`256−w` — and it settles (a), which argument seeds it: `functions/0x100162b0.c:50`-`:51` and
+   `functions/0x10015e10.c:79`-`:84`, the two draw walkers, in two different units. What is left:
+   (b) who writes `item[1]…item[0x100]`, i.e. the motion-graph curve itself — `FUN_10001c30`, called at
+   `functions/0x1000d130.c:50`, whose output buffer `(int)param_1 + 0x1da` Ghidra cannot square with the
+   0x20a-byte item (`functions/0x1000d130.c:48`-`:50`); and (c) how `doc+0x12a4` (the page duration,
+   `functions/0x10006110.c:748`/`:754`), `doc+0x12ae` and the `GetTickCount()/10` stamp in `doc+0x10`
+   (`functions/0x1000fac0.c:61`) turn wall-clock time into the offset and pick the frame pair. (b) and (c)
+   are the two numbers needed to reproduce *when* a frame looks part-way between keyframes; everything
+   downstream of a given offset is settled.
+4. **`FUN_1000afe0`'s return value.** It has exactly two byte lanes — byte 0 (`functions/0x1000afe0.c:25`,
+   `:39`, `:48`) and byte 3 (`:60`, `:72`, `:79`) — and returns one `char`, so bytes 1 and 2 of a colourRef
+   are never interpolated. Whether the byte-3 computation reaches anything is what Ghidra's unmapped
+   output variable (§5.10) hides; the one call site followed so far keeps only the returned byte
+   (`functions/0x10016960.c:123`-`:126`), as a colour index.
 5. **`FUN_1000ad20()`** — read as the timed pen width (`functions/0x100137d0.c:116`,
    `functions/0x10012cc0.c:76`) with a `0x7d01`/32000 clamp. Its unit and origin are unverified.
 6. **The render-mode word** (`param_5` / `param_10`). Confirmed only as a threaded argument and by its

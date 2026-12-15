@@ -21,6 +21,7 @@ Read in this order:
 | [format/framing.md](format/framing.md) | how the bytes are laid out: header, `tag attr payload`, the `LENGTH` table, byte order, units, the terminator, the format version |
 | [format/records.md](format/records.md) | what each of the 60 tag bytes *does* at the dispatcher level: which list it fills, which fields it writes, which tags are ignored |
 | [records-objects.md](records-objects.md) | byte-level layout of every record's payload, and the object kinds and struct fields the records build |
+| [format/timeline.md](format/timeline.md) | what a frame *is*: pages as calls, the node chain and its clock, the key-frame pair walk, the weight formula and the blend |
 | [draw-path.md](draw-path.md) | how a frame is evaluated and painted: keyframe links, motion graphs, style inheritance, the GDI calls |
 | [STATUS.md](STATUS.md) | what is known, what is inferred, what is still open |
 
@@ -58,6 +59,8 @@ python tools/decode_stats.py -v           # what the decoder could not say
 python tools/blob_stats.py                # classify the inline 'b' resources
 python tools/d_commands.py                # the 'D' command-code histogram
 python tools/terminator_stats.py          # what the 0xff terminator's second byte is
+python tools/page_stats.py                # every page: duration, objects, kinds
+python tools/brace_depth.py <dump.c> 700 800   # the real block structure of a dump
 python tools/callgraph.py --callers FUN_10006110
 python tools/show_records.py -t D -n 5 research/samples/9vae-stamp.eva
 python tools/find_fn.py 0x100228e0        # which function covers an address

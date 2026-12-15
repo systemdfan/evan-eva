@@ -20,14 +20,17 @@
 //! | | | |
 //! |---|---|---|
 //! | [`parse`] | `&[u8] -> Stream` | framing: the `LENGTH` table, the `0x00` resync, the `0xff` terminator, `'b'` inline resources |
-//! | `to_scene` | `Stream -> Scene` | typed records, the six object lists, style inheritance |
-//! | `frame_at` | `(&Scene, u32) -> FramePlan` | a display list for one frame, plus the [`PlayerEvent`]s a host must act on |
+//! | [`Builder::to_scene`] | `Stream -> Scene` | typed records, the six object lists, style inheritance |
+//! | [`plan::frame_at`] | `(&Scene, i32) -> FramePlan` | a display list for one moment, plus the [`plan::PlayerEvent`]s a host must act on |
 //! | `write` | `&Scene -> Vec<u8>` | byte-exact re-serialisation |
 //!
-//! [`PlayerEvent`]: # The point of the split is that nothing here has an effect.
-//! A record that makes the plug-in jump pages, play a sound through MCI or change
-//! the zoom becomes a value in a list, so the parts of the format whose *meaning*
-//! was never confirmed by a rendered frame are still testable as data.
+//! [`plan::frame_at`]: plan::frame_at
+//! [`PlayerEvent`]: plan::PlayerEvent
+//!
+//! The point of the split is that nothing here has an effect. A record that makes
+//! the plug-in jump pages, play a sound through MCI or change the zoom becomes a
+//! value in a list, so the parts of the format whose *meaning* was never confirmed
+//! by a rendered frame are still testable as data.
 //!
 //! ## Deliberate constraints
 //!
@@ -60,6 +63,7 @@ pub mod builder;
 pub mod error;
 pub mod framing;
 pub mod level;
+pub mod plan;
 pub mod scene;
 pub mod write;
 
