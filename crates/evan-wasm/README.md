@@ -12,7 +12,7 @@ independent implementation and is not affiliated with or endorsed with Sharp.
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
-# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 236962 bytes
+# target/wasm32-unknown-unknown/wasm/evan_wasm.wasm, 236957 bytes
 ```
 
 A whole host in fifteen lines, run against a real build of the module:
@@ -185,9 +185,9 @@ module depends on functions it cannot check exist. So every call starts from the
 no state here to leak, and a page can draw a hundred frames without owning anything between two
 of them.
 
-The module is 236962 bytes at `--profile wasm`, and that profile is a measurement rather than a
+The module is 236957 bytes at `--profile wasm`, and that profile is a measurement rather than a
 default: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` was tried at `opt-level` of
-`z`, `s`, `2` and `3` against plain `--release`, and gave 269278, 266146, 236962 and 241162 against
+`z`, `s`, `2` and `3` against plain `--release`, and gave 269278, 266146, 236957 and 241162 against
 the 266774 plain `--release` gives. `opt-level = 2` is the smallest of the five and `z` is the
 biggest, which is what it looks like when the bytes are `std`'s formatting and panic paths doing the
 same work through different intrinsics rather than linkage. So the way to shrink the file further

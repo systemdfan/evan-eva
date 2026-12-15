@@ -26,9 +26,12 @@
 //! * [`Role::Shape`]: the blended points as a polygon, filled with colourRef 0 and
 //!   stroked with colourRef 2.
 //! * [`Role::Rect`]: the same, as the box around the blended points.
-//! * [`Role::Text`]: a box carrying the string's bytes in a `data-eva-sjis` attribute,
-//!   and no glyph run - no cp932 table is compiled in here, and an undecoded byte pair
-//!   is not a kana.
+//! * [`Role::Text`]: the string's bytes in a `data-eva-sjis` attribute, and no box and no
+//!   glyph run. No cp932 table is compiled in here, and an undecoded byte pair is not a
+//!   kana; the box is missing for a different reason, which is that no verified source for one
+//!   has been found - `Item::bounds` walks points and a string has none, and the corners a `'T`'
+//!   record carries are not yet settled to a field of the object this layer reads
+//!   (`docs/STATUS.md` 11). A host that can read cp932 can still place the bytes itself.
 //! * [`Role::Effect`], [`Role::Cast`], [`Role::Overlay`]: a box and a
 //!   `data-eva-needs` attribute, because each one's device function is unresolved in a
 //!   different way.
@@ -286,6 +289,14 @@ impl Svg {
             text::pair_name(item.pair),
             item.weights.toward()
         );
+        // The bytes first, and before the geometry test below. An element with no shape still has a thing
+        // to say, and this one is the whole reason the backend mentions text at all: `Role::Text` has no
+        // points, so a string that waits behind the geometry arrives never. Its bytes go out as the file's
+        // own bytes and nothing else - no decoded string, no guess at where the glyphs sit - because no
+        // verified source for the box exists yet (`docs/STATUS.md` 11 says exactly what is unsettled).
+        if let Some(string) = item.drawn.text().or_else(|| item.named.text()) {
+            let _ = write!(out, " data-eva-sjis=\"{}\"", hex(string));
+        }
 
         if let Some(shapes) = self.geometry(item) {
             out.push_str(&shapes);
@@ -312,9 +323,6 @@ impl Svg {
             // same sixteenths as the points - and its low byte carries the shape flags the
             // line above reads, which is why the width is the whole word.
             let _ = write!(out, " stroke-width=\"{width}\"");
-        }
-        if let Some(text) = item.drawn.text().or_else(|| item.named.text()) {
-            let _ = write!(out, " data-eva-sjis=\"{}\"", hex(text));
         }
         out.push_str("/>\n");
 

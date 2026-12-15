@@ -170,13 +170,13 @@ const DECLARATION = /^\s*<\?xml[^>]*\?>\s*/;
 /**
  * The strings a frame carries that cannot be drawn.
  *
- * A kind-3 object's bytes come back in the plan as `text`, and the box to put them in does not: the box at
- * `S+0..6` is read by `Object::box_rect` (`crates/evan/src/scene.rs`) and no backend uses it, while
- * `Item::bounds` only ever walks points and a string has none
- * (`crates/evan/src/plan.rs:923-941`). `crates/evan-view/src/svg.rs` closes an element as soon as it has
- * no geometry, which is also why no `data-eva-sjis` reaches the page either - a defect, written up in
- * `docs/STATUS.md` rather than papered over here by guessing where the letters go. A browser has cp932,
- * so the missing thing is the position, not the font.
+ * A kind-3 object's bytes come back in the plan as `text`, and in the drawing as `data-eva-sjis`, so the
+ * missing thing is not the string: it is the box. `Item::bounds` derives every box from points
+ * (`crates/evan/src/plan.rs:923-941`) and a string has none, and the two accessors that could supply the
+ * object's own rectangle disagree about which field space they read - `docs/STATUS.md` 11 is the exact
+ * of it. Until that is settled the element carries bytes and no geometry, and a `<text>` element here
+ * would be a guess at placement dressed in the browser's own font. A browser has cp932; what it has no way
+ * to get from this build is where the letters go.
  */
 function unplaced(plan) {
   return plan.items

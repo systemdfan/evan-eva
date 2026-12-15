@@ -70,10 +70,10 @@ not the browser's. A frame that needs something this build does not have says so
 [`docs/STATUS.md`](../../docs/STATUS.md) and the drawing paths behind it in
 [`docs/draw-path.md`](../../docs/draw-path.md).
 
-One of those gaps is worth naming, because it looks like a bug in the page. A kind-3 object's string comes
-back in the plan as bytes, and nothing places it: the box at `S+0..6` is read by
-`Object::box_rect` (`crates/evan/src/scene.rs`) and no backend uses it, `Item::bounds` only walks points and
-a string has none (`crates/evan/src/plan.rs:923-941`), and `crates/evan-view/src/svg.rs` closes an element
-as soon as it has no geometry - which is also why the `data-eva-sjis` it documents never reaches the page.
-The page says so in a line of its own, quoting the strings in the file's own bytes, rather than guessing
-where the letters go. A browser has cp932; what is missing is the position, not the font.
+One of those gaps is worth naming, because it looks like a bug in the page. A kind-3 object's string
+reaches the page twice - once in the plan as `text`, once in the drawing as `data-eva-sjis` - and
+nowhere to put it: every box this build draws is derived from points, a string has none, and the two
+accessors that could supply the object's own rectangle disagree about which field space they read
+([`docs/STATUS.md`](../../docs/STATUS.md) 11 is the exact of it). So the page lists the strings in a line
+of its own, in the file's own bytes, rather than setting them at a guessed baseline with the browser's own
+font. cp932 is not the missing thing; the position is.

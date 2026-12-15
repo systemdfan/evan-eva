@@ -22,7 +22,7 @@ what it rests on, and what is still guesswork.
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml`, and `evan-wasm` restates that list minus `forbid(unsafe_code)` because a pointer crossing a linear memory is the crate |
 | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-D warnings` | clean over the four crates, and now a CI step. That is a check rather than tidiness: most of the documentation in the core is a claim about the plug-in with the pseudocode line it came from, so an intra-doc link that quietly stops resolving is a claim nobody can follow any more. Ten had already gone quiet when the step was written - `Builder::create`/`attach`/`prepend`/`inherit` are private, `Stream::consumed` is `Walk::end`, `cast::COUNT` needed no `cast::` in front of it from inside `cast`, `FUN_100101c0` is a Ghidra name with no Rust target, and a link written `[docs/]` never had a target at all |
 | `cargo build -p evan-format --target wasm32-unknown-unknown` | builds; the core has no dependencies and no `unsafe` |
-| `cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm` | builds, 236962 bytes. The profile is a measurement: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` at `opt-level` `z`/`s`/`2`/`3` gave 269278/266146/236962/241162, against 266774 at plain `--release`, so `2` is kept - the flag that optimises for speed makes the smallest file, and the two that optimise for size make larger ones. What the module is made of is `std`'s formatting and panic paths, which is why the size moves at all with a flag that changes nothing about these three crates. An earlier record here said `s` won at 207933 with `2` and `3` identical to it: that was a rejected `--config` override leaving the previous artifact in place, and `Cargo.toml` keeps the lesson next to the profile. The five numbers were taken again after the sixth verb and again after the way back joined its report, and the ordering came out the same each time; `CARGO_PROFILE_WASM_OPT_LEVEL` is how they were passed this time, because a shell that eats the quotes of `--config 'profile.wasm.opt-level="z"'` produces exactly the stale-artifact mistake that record is about |
+| `cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm` | builds, 236957 bytes. The profile is a measurement: the same `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` at `opt-level` `z`/`s`/`2`/`3` gave 269278/266146/236957/241162, against 266774 at plain `--release`, so `2` is kept - the flag that optimises for speed makes the smallest file, and the two that optimise for size make larger ones. What the module is made of is `std`'s formatting and panic paths, which is why the size moves at all with a flag that changes nothing about these three crates. An earlier record here said `s` won at 207933 with `2` and `3` identical to it: that was a rejected `--config` override leaving the previous artifact in place, and `Cargo.toml` keeps the lesson next to the profile. The five numbers were taken again after the sixth verb and again after the way back joined its report, and the ordering came out the same each time; `CARGO_PROFILE_WASM_OPT_LEVEL` is how they were passed this time, because a shell that eats the quotes of `--config 'profile.wasm.opt-level="z"'` produces exactly the stale-artifact mistake that record is about |
 
 The Rust record layer makes two claims, and both are checked against every record of
 every sample rather than against hand-written expectations: `Body::decode(record).encode()`
@@ -248,7 +248,7 @@ disagreement is written down. A few are listed below.
    backend says so in `data-eva-needs` rather than drawing a curve nobody has confirmed. A
    running process reading the table's entries after opening a file with a `'Q'` record - the
    record whose objects land in list 7 - settles it in one step.
-10. **The module's size.** `evan_wasm.wasm` is 236962 bytes, and the profile it is built with
+10. **The module's size.** `evan_wasm.wasm` is 236957 bytes, and the profile it is built with
    (`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `opt-level = 2`) is the smallest of the
    five measured - 269278 at `z`, 266146 at `s`, 241162 at `3` and 266774 at plain `--release`, all
    recorded in `Cargo.toml` and in the table above. That the *biggest* file came from the flag whose
@@ -256,8 +256,7 @@ disagreement is written down. A few are listed below.
    `no_std` core with no dependencies contributes what the reports print, and the rest of the module
    is `std`'s formatting machinery and panic paths, reached through `format!` from `evan_view`.
    Adding the sixth verb moved the artifact from 183281 to 229905 bytes - 47 KiB for one patch
-   grammar, one splice and one report - and writing the way back into that report cost 7 057 bytes
-   more, which is the same finding from the other side: a verb that
+   grammar, one splice and one report - and writing the way back into that report cost 7 057 bytes more, against 229905; the view's text fix later took 5 bytes of it back (item 11) - which is the same finding from the other side: a verb that
    formats is twenty times dearer than a verb that only reads, and the money is in the formatting.
    Shrinking it means feeding less formatting into it - writing the documents through a small
    integer formatter rather than `core::fmt`'s general one is the first step - and nothing here has
@@ -268,17 +267,23 @@ disagreement is written down. A few are listed below.
    the three identical numbers were a rejected `--config` override leaving the previous build's
    `.wasm` where the next size check would find it. A size that has to be deleted before it is
    rebuilt is a measurement that can silently repeat itself.
-11. **A string this build cannot place.** A kind-3 object carries its box at `S+0..6`, which
-   `Object::box_rect` reads and no backend uses; `Item::bounds` derives its box from points
-   (`crates/evan/src/plan.rs:923-941`) and a string has none, and `crates/evan-view/src/svg.rs` closes
-   an element the moment it has no geometry - so the colours, the pen width and the `data-eva-sjis`
-   its own module documentation promises all go unwritten for exactly the objects that need them.
-   Found by the browser player, which is the first host that ever asked for the bytes: the page says
-   in a line of its own which strings a frame carries and that this build has no box for them
-   (`examples/browser/README.md`), which is the honest half. The fix is in the view: consult the
-   object's own box before the derived one, and write what an element knows whether or not it has
-   geometry. That is not the same claim as `text_metrics`, whose four `'H`' words are still unverified
-   against a rendered frame, and it is still not a guess at glyph placement.
+11. **A string this build cannot place, and the box it would go in.** Fixed in part: `svg.rs` used to
+   close an element the moment it had no geometry, so a kind-3 item lost its colours, its pen width and
+   the `data-eva-sjis` the module documentation promised - the string reached no drawing at all. The
+   bytes now go out before the geometry test, and the page that found this (`examples/browser/`) prints
+   them: over `9vae-06transform` the two strings arrive as `data-eva-sjis="506167652032"` and
+   `506167652031203e`, which is `"Page 2"` and `"Page 1 >"` in the file's own bytes. No committed file has
+   a text object, so that is the sample that proves it and CI cannot see it.
+   What is *not* fixed is where the box comes from, and it is unsettled for a reason worth writing down.
+   `Object::box_rect` reads four i16s at `0,2,4,6` behind a kind-3 guard, while `Object::text_metrics`
+   reads four at `0x17,0x19,0x1d,0x1f` (`crates/evan/src/scene.rs`) - two accessors that cannot both be
+   reading the same field space - and the `'T`' record's own corners sit at body offsets 2 through 9
+   (`docs/records-objects.md`, the record `'T'` table, `functions/0x10004290.c:32-33`). Until one of the
+   two offset bases is confirmed against the plug-in, drawing a box would be drawing a guess, so
+   `Item::bounds` still derives boxes from points, a string has none, and the element carries its bytes
+   and no geometry. A host that reads cp932 can place the letters itself; what it cannot get from this
+   build is the position. `text_metrics`' four `'H`' words are unverified against a rendered frame for
+   the same reason.
 12. **Frames no moment reaches.** Three of the fourteen files have frames that are never what a moment
    lands on - frame 0 of `9vae-05munch`, frames 0, 12, 20 and 28 of `M1O47NPI` because they are gated,
    and frame 3 of `difc-nested` because the page that would hold it declares `durationCs = 0`.
