@@ -263,3 +263,34 @@ The core has no device and no clock, so nothing here is a side effect: what the 
 a DC becomes an `Item`, and what it does to the *host* becomes a `PlayerEvent` a host may ignore.
 The frame's own identity is reported first (`PlayerEvent::FrameShown`) because a host that owns
 the clock needs it before it can ask for the next moment.
+
+## 11. What the fourteen files say about the clock
+
+Written by a host rather than by the DLL. `examples/browser/play.mjs --all` walks every sample in the
+corpus one centisecond at a time and asks `plan::Timeline::locate` which frame is there, which is the only
+question a player that owns its own clock ever gets to ask. Three things fall out, and the third is the one
+a host has to get right.
+
+**The windows tile.** On all fourteen files, every frame that is found at all is found at exactly its own
+`Frame::start_cs`; no two windows overlap, no gap appears between one and the next, and
+`start_cs + hold_cs` is the next window's first centisecond. `Timeline::total_cs` is the sum of the holds,
+which is what §3 predicts: `builder:162-165` advances the running total by the duration and nothing else
+touches it. Holds run from 10cs to 800cs across the corpus (`M1O47NPI` 10 to 500, `9vae-stamp` 20 to 800,
+`difc-nested` 100 to 250).
+
+**Not every frame has a window.** Three files have frames no moment reaches. Two of them are the gated
+frames §3 predicts: frame 0 of `9vae-05munch`, and frames 0, 12, 20 and 28 of `M1O47NPI`, which are four of
+its 36. The third is not gated: frame 3 of `difc-nested` has no window because the page that would hold it
+declares `durationCs = 0`, so five pages come down to four frames and 450cs = 250 + 100 + 100. A gate and a
+zero duration reach the same place from two different directions in the same two lines of `builder`, which
+is why a host cannot tell them apart from the clock alone.
+
+**A frame nobody lands on is a frame whose events never fire.** `locate` answers with the frame a moment is
+inside, so a moment-driven player never turns those frames' `'D`' codes into [`PlayerEvent`]s: the
+`'D'` gate that hid the frame also hides everything it asks the host to do. That is not a player's bug and
+not a fixable one at that layer: it is the same `frame` verb answering the same question the plug-in asked,
+and the frame-number entry point `plan::plan_with` is not on either front door. It is open work
+([`docs/STATUS.md`](../STATUS.md)), and it is the reason a host reports a skipped frame from a hole in the
+clock rather than from a gap in the frame numbers. A player that counted number gaps would report a loss at
+the start of `9vae-05munch` and at every gate in `M1O47NPI`, which is a report that the show broke when it
+did exactly what the file said.

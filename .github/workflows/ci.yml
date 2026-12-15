@@ -35,6 +35,11 @@ jobs:
         with:
           node-version: "22"
       - run: node crates/evan-wasm/smoke.mjs
+      # The player, with no browser in the loop: the clock, the order things are asked for, and the
+      # frames that go by unseen. A page that played slightly wrong looks like a page that played, so
+      # the timing is checked where the numbers can be compared with the file's own.
+      # Same module as the step above, same four committed samples.
+      - run: node examples/browser/play.mjs
 
   oracle:
     runs-on: ubuntu-latest

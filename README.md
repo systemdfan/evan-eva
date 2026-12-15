@@ -70,6 +70,7 @@ cargo build -p evan-format --target wasm32-unknown-unknown
 cargo run -p evan-cli -- info research/samples/difc-zoom.eva
 cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
 node crates/evan-wasm/smoke.mjs                         # the module, asked from a host
+node examples/browser/play.mjs                          # the player, checked with no browser
 python -m unittest discover -s tests                    # the oracle
 python tools/dump.py --check research/samples/*.eva     # tokenize every sample
 python tools/framing_golden.py --check                  # goldens still match the oracle
@@ -158,7 +159,12 @@ and the corpus has no reference renders. What is checkable without them:
   through no interface but its five exports - the point being that a CLI test and a
   wasm test disagreeing is a bug in the layer they share, which is the layer that
   draws. The script prints the count it asked, so a run says when a number like this
-  one has fallen behind it.
+   one has fallen behind it.
+* **The player, with no browser in it.** `examples/browser/play.mjs` runs the page's loop against the
+  same module and a clock it steps by hand, and asks 478 questions over the fourteen files: which
+  moment lands on which frame, how often the module is asked, which frames a fast-forward skips, and
+  where a show ends. The reason it is not a browser test is the reason it exists - a show that played
+  slightly wrong looks, in a browser, exactly like a show that played.
 
 ## Why the evidence is citations, not screenshots
 

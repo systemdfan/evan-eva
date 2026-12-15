@@ -17,6 +17,7 @@ what it rests on, and what is still guesswork.
 | `crates/evan/tests/edit.rs` over the corpus | six sweeps over all 8 539 records of the 14 files - replace every record with a byte-exact copy of itself, remove each record in turn, insert a 13-byte `'X'` after every record, and then `invert` a removal, a pair of removals with a record between them, and a removal-plus-replacement-plus-insertion - and every result is what the rule says: the file back byte for byte, one record short and `size` bytes shorter, one record long and 13 bytes longer, walking every time, and the three undo sweeps returning the bytes they started from. `docs/format/editing.md` |
 | `evan check` over the corpus | 14 of 14 files exit 0 with `verdict held`, so the terminator, the byte-exact rewrite, the absence of resynchronisation, a declared level and the absence of trailing bytes hold on every file here - and the same 14 answer the wasm module's `check` verb with `"ok":true`, which is the same rule, not a second one: see `evan_view::check` |
 | `node crates/evan-wasm/smoke.mjs` | 64 checks per file against a real `--profile wasm` module, through the five exports and nothing else: sizing a document with no buffer, freeing what `eva_alloc` gave, a drawing, a document, an unknown verb, a moment past the end, the sixth verb's bytes - which the script compares with a file it cut out of the sample itself, using only the offsets the module's own `dump` printed - and the way back the module's own edit document printed, which the script hands to the same verb over the patched bytes and expects the sample it started with. All 14 samples, one run each |
+| the player, with no browser | `node examples/browser/play.mjs --all` - 478 checks over the fourteen files through the same module `smoke.mjs` asks: the clock's arithmetic (one centisecond is ten milliseconds, a paused clock and a hidden tab move nothing, speed, a loop that carries its overshoot, a seek that clamps), that the frame question is asked once per frame and the drawing once per redraw, that no whole frame is stepped over on any file - which is where the gated frames and the zero-duration page of `docs/format/timeline.md` 11 earn their keep - that a show ends at `totalCs - 1` and stops its own loop, that a long pause moves the show on by nothing, and that the frames a giant step skipped are reported rather than lost. `examples/browser/README.md` |
 | the same patch at a terminal and in a page | `evan edit` and the module's verb 5 leave byte-identical files: `evan-wasm/tests/abi.rs` runs one change through `evan_cli::run` and through `evan_wasm::answer` and compares the result, cuts the same `undo` field out of both documents and compares that too, and `crates/evan-view/tests/edit.rs` pins that the two ways a patch comes in - text and a pre-parsed `Op` - make one file. The usage page and the parser are one table, checked the same way |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean, from a cleared cache; the allowed lints are listed with a reason in `Cargo.toml`, and `evan-wasm` restates that list minus `forbid(unsafe_code)` because a pointer crossing a linear memory is the crate |
 | `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-D warnings` | clean over the four crates, and now a CI step. That is a check rather than tidiness: most of the documentation in the core is a claim about the plug-in with the pseudocode line it came from, so an intra-doc link that quietly stops resolving is a claim nobody can follow any more. Ten had already gone quiet when the step was written - `Builder::create`/`attach`/`prepend`/`inherit` are private, `Stream::consumed` is `Walk::end`, `cast::COUNT` needed no `cast::` in front of it from inside `cast`, `FUN_100101c0` is a Ghidra name with no Rust target, and a link written `[docs/]` never had a target at all |
@@ -267,6 +268,25 @@ disagreement is written down. A few are listed below.
    the three identical numbers were a rejected `--config` override leaving the previous build's
    `.wasm` where the next size check would find it. A size that has to be deleted before it is
    rebuilt is a measurement that can silently repeat itself.
+11. **A string this build cannot place.** A kind-3 object carries its box at `S+0..6`, which
+   `Object::box_rect` reads and no backend uses; `Item::bounds` derives its box from points
+   (`crates/evan/src/plan.rs:923-941`) and a string has none, and `crates/evan-view/src/svg.rs` closes
+   an element the moment it has no geometry - so the colours, the pen width and the `data-eva-sjis`
+   its own module documentation promises all go unwritten for exactly the objects that need them.
+   Found by the browser player, which is the first host that ever asked for the bytes: the page says
+   in a line of its own which strings a frame carries and that this build has no box for them
+   (`examples/browser/README.md`), which is the honest half. The fix is in the view: consult the
+   object's own box before the derived one, and write what an element knows whether or not it has
+   geometry. That is not the same claim as `text_metrics`, whose four `'H`' words are still unverified
+   against a rendered frame, and it is still not a guess at glyph placement.
+12. **Frames no moment reaches.** Three of the fourteen files have frames that are never what a moment
+   lands on - frame 0 of `9vae-05munch`, frames 0, 12, 20 and 28 of `M1O47NPI` because they are gated,
+   and frame 3 of `difc-nested` because the page that would hold it declares `durationCs = 0`.
+   Measured and written up in `docs/format/timeline.md` 11. Their `'D`' codes are therefore never
+   turned into `PlayerEvent`s by a moment-driven host: the gate that hides the frame hides everything
+   it asks the host to do, and the frame-number entry point `plan::plan_with` is on neither front door.
+   Whether the plug-in fired those events at all - a gated frame is a frame the plug-in may have
+   skipped the same way - is item 7's question in another form, and only a running process answers it.
 
 ## Recorded disagreements
 
@@ -281,10 +301,13 @@ disagreement is written down. A few are listed below.
 
 ## What would settle the rest
 
-- **A live trace.** A 32-bit Windows guest, an NPAPI host that loads the plug-in,
-  and `x64dbg` (`C:\Program Files\x64dbg`) breaking on `CreatePen`, `GradientFill`
-  and `SetTimer`. This is the only way to close items 2, 3 and 6, and to confirm
-  the pen-style alpha byte really reaches `CreatePen` unchanged.
+- **A live trace.** The guest is on this machine: FlashPoint ships the plug-in installed in a real NPAPI
+  host - `C:\Flashpoint\FPSoftware\Netscape4\Communicator\Program\Plugins\npeva32.dll`, 436 224 bytes,
+  `FileVersion` 2.8.1.0, the same build the pseudocode came from, beside `netscape.exe` (2 934 864 bytes)
+  and `fpnavigator-portable`. So this is now a matter of attaching `x64dbg`
+  (`C:\Program Files\x64dbg`) and breaking on `CreatePen`, `GradientFill` and `SetTimer` while a `.eva`
+  loads, not of finding a machine. It is the only way to close items 2, 3, 6 and 12, and to confirm the
+  pen-style alpha byte really reaches `CreatePen` unchanged.
 - **A render-and-diff loop.** Compare a reference player's output against
   `npeva32.dll` drawing into a GDI DC. Without it, motion correctness is untestable.
 - **More samples.** FlashPoint's catalogue lists 713 EVA entries but holds content

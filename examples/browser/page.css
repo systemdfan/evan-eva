@@ -1,0 +1,233 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright 2026 evan authors */
+
+/*
+ * One column, in the order a person reads it: the picture, what the file is, the controls, the samples,
+ * the log. Nothing here decides how a drawing looks - the SVG the module writes carries its own colours,
+ * units and size, and the only thing this sheet does to it is fit it to the page.
+ */
+
+:root {
+  --ink: #14161a;
+  --paper: #f7f6f2;
+  --line: #d5d2c8;
+  --aside: #6d6a60;
+  --note: #8a3324;
+  --lit: #2f5d8a;
+  font-size: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 1.5rem auto 3rem;
+  max-width: 60rem;
+  padding: 0 1rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1rem/1.5 system-ui, "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 0.4rem;
+}
+
+h1 {
+  font-size: 1.3rem;
+  margin: 0;
+  letter-spacing: 0.04em;
+}
+
+header p {
+  margin: 0;
+  color: var(--aside);
+  font-size: 0.85rem;
+}
+
+h2 {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--aside);
+  margin: 0 0 0.4rem;
+}
+
+/* The refusal line, which is the one thing on the page that has to be impossible to miss. */
+.note {
+  min-height: 1.2rem;
+  margin: 0.6rem 0;
+  color: var(--note);
+  font-size: 0.9rem;
+}
+
+.figure {
+  margin: 0;
+}
+
+/*
+ * The stage keeps its own checkerboard, because most of these files have no background record at all and
+ * a show on white paper looks like it is missing something. The SVG has a `viewBox` in sixteenths and a
+ * `width` in pixels, so `width: 100%` scales the former by the latter and the drawing keeps its shape.
+ */
+.stage {
+  border: 1px solid var(--line);
+  background:
+    repeating-conic-gradient(#e9e7e0 0% 25%, #f7f6f2 0% 50%) 0 0 / 16px 16px;
+  display: grid;
+  place-items: center;
+  padding: 0.5rem;
+  min-height: 12rem;
+}
+
+.stage svg {
+  width: 100%;
+  height: auto;
+  max-height: 34rem;
+  display: block;
+}
+
+figcaption {
+  margin-top: 0.4rem;
+}
+
+figcaption p,
+.hint {
+  margin: 0.15rem 0;
+  font-size: 0.8rem;
+  color: var(--aside);
+}
+
+figcaption p:first-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  margin-top: 1.6rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.7rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.3rem 0;
+}
+
+.row.grow,
+.row label.grow {
+  flex: 1 1 14rem;
+}
+
+button {
+  font: inherit;
+  padding: 0.25rem 0.9rem;
+  background: var(--ink);
+  color: var(--paper);
+  border: 1px solid var(--ink);
+  cursor: pointer;
+}
+
+button[aria-pressed="true"] {
+  background: var(--lit);
+}
+
+label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+}
+
+label.grow {
+  flex: 1 1 14rem;
+}
+
+label span {
+  color: var(--aside);
+}
+
+input[type="range"] {
+  flex: 1;
+  min-width: 8rem;
+}
+
+select,
+input[type="file"] {
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+output {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--aside);
+  min-width: 8rem;
+}
+
+.samples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  columns: 3 12rem;
+  gap: 1rem;
+}
+
+.samples li {
+  break-inside: avoid;
+}
+
+.samples a {
+  display: block;
+  padding: 0.1rem 0.3rem;
+  color: var(--lit);
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+
+.samples a:hover {
+  text-decoration: underline;
+}
+
+.samples a[data-absent] {
+  color: var(--aside);
+  text-decoration: line-through;
+}
+
+.samples a[data-current="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+ol#log {
+  margin: 0;
+  padding: 0 0 0 1.2rem;
+  font-size: 0.8rem;
+  color: var(--aside);
+}
+
+code {
+  font-size: 0.85em;
+  background: #eceae3;
+  padding: 0 0.15em;
+}
+
+footer {
+  margin-top: 2rem;
+  border-top: 2px solid var(--ink);
+  padding-top: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--aside);
+}
+
+a {
+  color: var(--lit);
+}

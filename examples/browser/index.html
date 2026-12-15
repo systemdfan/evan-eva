@@ -1,0 +1,152 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright 2026 evan authors -->
+<!--
+  The player page. It has no markup that matters to the format: every element here is a readout that
+  `stage.mjs` writes to and a control that `main.mjs` reads from, and the drawing itself is whatever
+  `evan_wasm.wasm`'s `frame` verb returned, inlined so its `data-eva-*` attributes can be read.
+
+  Served from the repository root it finds the module build and the corpus where they are:
+
+    cargo build -p evan-wasm --target wasm32-unknown-unknown --profile wasm
+    python -m http.server
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>evan - a player for Sharp EVA</title>
+    <link rel="stylesheet" href="page.css" />
+  </head>
+  <body>
+    <header>
+      <h1>evan</h1>
+      <p id="title">no file yet</p>
+      <p id="module">looking for a module</p>
+    </header>
+
+    <p id="note" class="note" role="status"></p>
+
+    <main>
+      <figure class="figure">
+        <div id="stage" class="stage"></div>
+        <figcaption>
+          <p id="read"></p>
+          <p id="plan"></p>
+          <p id="needs"></p>
+          <p id="text"></p>
+          <p id="cost"></p>
+        </figcaption>
+      </figure>
+
+      <section class="panel" aria-label="what the show is doing">
+        <div class="row">
+          <button id="play" type="button" aria-pressed="false">play</button>
+          <button id="restart" type="button">restart</button>
+          <label class="grow">
+            <span>the show's clock</span>
+            <input id="bar" type="range" min="0" max="0" step="1" value="0" />
+          </label>
+          <output id="clock" for="bar">0cs</output>
+        </div>
+
+        <div class="row">
+          <label>
+            <input id="loop" type="checkbox" />
+            <span>loop</span>
+          </label>
+          <label>
+            <span>speed</span>
+            <select id="speed">
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="2">2x</option>
+              <option value="4">4x</option>
+              <option value="8">8x</option>
+            </select>
+          </label>
+          <label>
+            <span>redraw</span>
+            <select id="redraw">
+              <option value="0" selected>every frame</option>
+              <option value="16">60/s</option>
+              <option value="40">25/s</option>
+              <option value="100">10/s</option>
+            </select>
+          </label>
+          <p class="hint">
+            1x means the file's own centiseconds against this machine's clock. What rate the plug-in
+            played at is <a href="../../docs/STATUS.md">still open work</a>, so nothing here claims to
+            match it; <em>redraw</em> changes only how often a moment is looked at, never which moments
+            are shown.
+          </p>
+        </div>
+
+        <div class="row">
+          <label><input id="alpha" type="checkbox" /><span>alpha as opacity</span></label>
+          <label><input id="points" type="checkbox" /><span>mark every vertex</span></label>
+          <label><input id="bounds" type="checkbox" /><span>draw bounds boxes</span></label>
+          <label><input id="named" type="checkbox" /><span>named objects only</span></label>
+        </div>
+        <p class="hint">
+          All four are the SVG backend's own switches, the same ones <code>evan frame --svg</code>
+          takes. They change how a picture is drawn and never which moments it has, and each one says so
+          in the document it is on.
+        </p>
+      </section>
+
+      <section class="panel" aria-label="the files">
+        <h2>This machine's corpus</h2>
+        <!-- Filled by main.mjs from one list, so a file cannot be in the page and not in the player. -->
+        <ul id="samples" class="samples"></ul>
+        <p class="hint">
+          Only the four <code>difc-</code> files are in this repository; the rest are other people's work
+          and are listed in <a href="../../research/samples/README.md">research/samples/README.md</a>,
+          where <code>tools/eva_fetch.py</code> says how to get them. A file is dimmed when this machine
+          does not have it. Anything else can be <input id="files" type="file" accept=".eva,.wasm" /> -
+          or dropped anywhere on the page, including a <code>.wasm</code> to run a different build.
+        </p>
+      </section>
+
+      <section class="panel" aria-label="what the file asked for">
+        <h2>The log</h2>
+        <ol id="log"></ol>
+        <p class="hint">
+          One line per thing the show asked its host to do: a frame starting to show, a label, a command,
+          a companion file it wanted and did not have. A <code>command</code> is a number, and the number
+          is all this build knows about it - what the plug-in did with each one is open work.
+        </p>
+      </section>
+
+      <section class="panel" aria-label="what is not here">
+        <h2>What this page cannot show</h2>
+        <p class="hint">
+          The core reports what it cannot model rather than drawing something plausible, and a frame that
+          needs one of those says so in its <code>data-eva-needs</code> attribute and in the line above.
+          Today that is pen styles, the <code>'K'</code> gradient, the <code>'b'</code> pixel format,
+          <code>'A'</code> corner arithmetic and glyph runs; the drawing paths behind them are in
+          <a href="../../docs/draw-path.md">docs/draw-path.md</a> and the open list is
+          <a href="../../docs/STATUS.md">docs/STATUS.md</a>.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Bytes in, one document out: <a href="../../crates/evan-wasm/README.md">crates/evan-wasm</a> is the
+        boundary this page is built on, and every picture here is the same one
+        <code>evan frame --svg</code> writes. Independent implementation; EVA is Sharp's format.
+      </p>
+    </footer>
+
+    <noscript>
+      <p>
+        This page is a wasm host, so it does nothing without script. Without a browser, the same six verbs
+        are on the command line: <code>cargo run -- frame research/samples/difc-zoom.eva --svg</code>.
+      </p>
+    </noscript>
+
+    <script type="module" src="main.mjs"></script>
+  </body>
+</html>
